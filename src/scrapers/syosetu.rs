@@ -250,24 +250,23 @@ impl SyosetuScraper {
     }
 }
 
-/// Extracts text from an element, excluding ruby annotation (<rt>) content.
+/// Extracts text from an element, excluding ruby annotation content.
 fn extract_text_without_ruby(elem: scraper::ElementRef) -> String {
     let mut text = String::new();
 
     for node in elem.descendants() {
         if let scraper::node::Node::Text(t) = node.value() {
-            // Check if this text is inside an <rt> element
-            let mut is_in_rt = false;
+            let mut is_in_ruby_annotation = false;
             for ancestor in node.ancestors() {
                 if let Some(elem) = ancestor.value().as_element()
-                    && elem.name() == "rt"
+                    && matches!(elem.name(), "rt" | "rp")
                 {
-                    is_in_rt = true;
+                    is_in_ruby_annotation = true;
                     break;
                 }
             }
 
-            if !is_in_rt {
+            if !is_in_ruby_annotation {
                 text.push_str(t);
             }
         }
@@ -441,5 +440,14 @@ mod tests {
             ),
             "https://other.com/page"
         );
+    }
+
+    #[test]
+    fn test_extract_text_without_ruby_removes_fallback_brackets() {
+        let fragment =
+            Html::parse_fragment("<p>これまでの<ruby>誼<rp>《</rp><rt>よしみ</rt><rp>》</rp></ruby>だ。</p>");
+        let paragraph = fragment.select(&Selector::parse("p").unwrap()).next().unwrap();
+
+        assert_eq!(extract_text_without_ruby(paragraph), "これまでの誼だ。");
     }
 }
