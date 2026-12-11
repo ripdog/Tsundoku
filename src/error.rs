@@ -32,6 +32,10 @@ pub enum ScraperError {
     #[error("Rate limited: {0}")]
     RateLimited(String),
 
+    /// Content requires authentication or is not accessible to this account.
+    #[error("Access denied: {0}")]
+    AccessDenied(String),
+
     /// The scraper doesn't support this URL
     #[error("Unsupported URL: {0}")]
     UnsupportedUrl(String),

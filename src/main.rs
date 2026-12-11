@@ -1,7 +1,9 @@
-//! Tsundoku CLI - Japanese web novel downloader and translator.
+//! Tsundoku CLI - Japanese and Korean web novel downloader and translator.
 
 use anyhow::{Context, Result};
-use clap::{CommandFactory, Parser};
+mod agent_cli;
+
+use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{Shell, generate};
 use futures::{StreamExt, stream};
 use std::collections::HashMap;
@@ -22,11 +24,16 @@ use tsundoku::translator::{ProgressInfo, TranslationProgress, TranslationStage, 
 
 const MAX_FILENAME_COMPONENT_BYTES: usize = 255;
 
-/// Japanese web novel downloader and translator.
+/// Japanese and Korean web novel downloader and translator.
 #[derive(Parser, Debug)]
 #[command(name = "tsundoku")]
 #[command(author, version, about, long_about = None)]
+#[command(subcommand_negates_reqs = true, args_conflicts_with_subcommands = true)]
 struct Args {
+    /// Commands for API-free agent translation.
+    #[command(subcommand)]
+    command: Option<Command>,
+
     /// URL of the novel to download.
     #[arg(required_unless_present = "generate_completions")]
     novel_url: Option<String>,
@@ -68,6 +75,15 @@ struct Args {
     debug: bool,
 }
 
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Prepare, claim, submit, and inspect externally translated work as JSON.
+    Agent {
+        #[command(subcommand)]
+        command: agent_cli::AgentCommand,
+    },
+}
+
 /// Downloaded chapter data.
 #[allow(dead_code)]
 struct ChapterData {
@@ -99,6 +115,10 @@ async fn main() -> Result<()> {
         let mut command = Args::command();
         generate(shell, &mut command, "tsundoku", &mut io::stdout());
         return Ok(());
+    }
+
+    if let Some(Command::Agent { command }) = args.command {
+        return agent_cli::run(command).await;
     }
 
     let novel_url = args
@@ -202,12 +222,15 @@ async fn main() -> Result<()> {
         name_mapping.coverage().len()
     ));
 
+    // Select source-language instructions while retaining the user's configured prompts.
+    let prompts = config.prompts.for_language(scraper.source_language());
+
     // Initialize translator
     let translator = Translator::new(
         config.api.clone(),
         config.translation.clone(),
-        config.prompts.title_translation.clone(),
-        config.prompts.content_translation.clone(),
+        prompts.title_translation.clone(),
+        prompts.content_translation.clone(),
     );
 
     // Initialize name scout
@@ -222,7 +245,7 @@ async fn main() -> Result<()> {
     let name_scout = NameScout::new(
         scout_api,
         config.name_scout.clone(),
-        config.prompts.name_scout.clone(),
+        prompts.name_scout.clone(),
     );
 
     // Get output directory

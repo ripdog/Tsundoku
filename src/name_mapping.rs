@@ -549,6 +549,21 @@ mod tests {
     }
 
     #[test]
+    fn test_korean_names() {
+        let temp_dir = TempDir::new().unwrap();
+        let mut store = NameMappingStore::new(temp_dir.path(), "novelpia", "3291").unwrap();
+        store.record_votes(&[NameEntry {
+            original: "말포이".to_string(),
+            english: "Malfoy".to_string(),
+            part: NamePart::Family,
+        }]);
+        assert_eq!(store.apply_to_text("말포이는 말했다."), "Malfoy는 말했다.");
+        store.save().unwrap();
+        let loaded = NameMappingStore::new(temp_dir.path(), "novelpia", "3291").unwrap();
+        assert_eq!(loaded.apply_to_text("말포이"), "Malfoy");
+    }
+
+    #[test]
     fn test_apply_to_text() {
         let temp_dir = TempDir::new().unwrap();
         let mut store = NameMappingStore::new(temp_dir.path(), "syosetu", "n1234ab").unwrap();

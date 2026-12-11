@@ -1,13 +1,14 @@
 # Tsundoku
 
-A Japanese web novel downloader and translator supporting Syosetu, Kakuyomu, and Pixiv platforms.
+A Japanese and Korean web novel downloader and translator supporting Syosetu, Kakuyomu, Pixiv, and Novelpia.
 
 ## Features
 
-- Downloads web novels from multiple Japanese platforms:
+- Downloads web novels from Japanese and Korean platforms:
   - Syosetu (ncode.syosetu.com, novel18.syosetu.com)
   - Kakuyomu (kakuyomu.jp)
   - Pixiv (pixiv.net/novel)
+  - Novelpia (novelpia.com, Korean)
 - Automatic character name extraction and mapping using LLM
 - Translation using OpenAI-compatible APIs
 - Persistent name mapping with vote-based consensus
@@ -103,6 +104,7 @@ tsundoku https://ncode.syosetu.com/n1234ab/
 - `--start N`: Start downloading from chapter N (1-based)
 - `--end N`: Stop downloading at chapter N (1-based, inclusive)
 - `--no-name-pause`: Skip manual name mapping review pause
+- `--no-name-scout`: Skip name extraction (no scout API key required)
 - `--debug`: Enable scraper debug logging
 
 ### Examples
@@ -133,6 +135,144 @@ Netscape cookie files automatically.
 
 Tsundoku scans the config directory recursively, picks the most recently modified
 matching file, and sends those cookies to Pixiv requests.
+
+### Novelpia and Korean Novels
+
+```bash
+# Try the first chapter with direct Korean-to-English translation:
+tsundoku --end 1 --no-name-scout https://novelpia.com/novel/12345
+
+# Enable scouting for consistent character names across chapters:
+tsundoku https://novelpia.com/novel/12345
+```
+
+Novelpia automatically selects Korean translation and name-scout instructions,
+including when your existing config contains the default Japanese prompts.
+Japanese platforms retain their existing prompts. Korean name scouting is optional:
+it helps consistency and recognition of established fictional names, rather than
+resolving ambiguous Japanese kanji readings.
+
+For login-restricted, age-restricted, or paid chapters, first verify that you can
+read them in your browser using your own account. Export Novelpia cookies in
+Netscape format to `novelpia-cookies.txt` in the same Tsundoku config directory
+listed above. The newest `*.txt` file containing `novelpia` in its filename is
+loaded automatically. Treat cookie files as secrets; do not share or commit them.
+Tsundoku does not bypass account, age-verification, or subscription requirements.
+An inaccessible or unrecognized reader response produces an error instead of
+saving a login page as chapter text. Novelpia's private endpoints may change.
+
+## Agent-Driven Translation (No LLM API Calls)
+
+The `agent` subcommands let an external agent do the translation. Tsundoku downloads
+originals, prepares tasks, records assignments/results, and assembles complete
+chapters. **No translation or scouting API keys are required**, and neither the
+translator nor name scout is invoked. Novel and chapter titles are agent tasks too.
+
+### Prepare a Workspace
+
+```bash
+tsundoku agent prepare https://novelpia.com/novel/12345 \
+  --project ./novel-agent --end 3 --chunk-size 4000
+```
+
+`--start` and `--end` select chapters. `--chunk-size` is a hard Unicode character
+limit; if omitted, it uses `translation.chunk_size_chars` from the config. Login
+cookies and scraper rate limits still apply. A new workspace must be empty.
+Rerun the same command to resume interrupted preparation: committed chapters are
+not downloaded again. The original chapter list, range, chunk size, and prompts
+are immutable snapshots; use another workspace to change them or add chapters.
+Workers cannot claim tasks until preparation is complete.
+
+### Claim, Translate, Submit
+
+```bash
+tsundoku agent claim --project ./novel-agent --worker agent-1 > claim.json
+```
+
+Successful commands emit one JSON object on stdout. Progress/errors go to stderr;
+errors exit nonzero. A claim response contains:
+
+```json
+{
+  "assignment": {
+    "task": {
+      "id": "chapter-1-chunk-2",
+      "kind": "translation.content",
+      "payload": {
+        "source": "Korean or Japanese text to translate",
+        "instructions": "Translation instructions...",
+        "chapter": 1,
+        "chunk": 2,
+        "total_chunks": 4,
+        "previous_source": "Previous source chunk..."
+      },
+      "predecessor": "chapter-1-chunk-1"
+    },
+    "token": "unique-claim-token",
+    "worker": "agent-1",
+    "predecessor_result": "Previously translated chunk..."
+  },
+  "status": { "sealed": true, "total": 20, "pending": 16, "ready": 2, "assigned": 1, "completed": 3 }
+}
+```
+
+The example abbreviates the payload; use the instructions in the actual response.
+Translate only `task.payload.source`, using context for consistency. For the first
+content chunk, `predecessor_result` is the translated chapter title. Later chunks
+receive the previous translated chunk and previous source text. Chapter-title
+assignments receive the translated novel title. Write only the translation to a
+UTF-8 file, then submit the task ID and token from the claim:
+
+```bash
+tsundoku agent submit --project ./novel-agent \
+  --task chapter-1-chunk-2 --token unique-claim-token --file translated.txt
+# Or pipe the translation with --file -.
+```
+
+Repeat claim/translate/submit. Content chunks are sequential within each chapter;
+multiple agents can work on different chapters concurrently. Claims never expire.
+`"assignment": null` means no tasks are currently eligible: check `status` to
+distinguish blocked/outstanding work from completion (`completed == total`).
+Identical repeated submissions with the same token are safe; changed results,
+empty translations, and stale tokens are rejected. Title results must be a single
+line of at most 500 characters. Agent mode does not automatically scout names or
+apply the API workflow's name-mapping cache.
+
+### Inspect, Recover, Export
+
+```bash
+tsundoku agent status --project ./novel-agent
+tsundoku agent inspect --project ./novel-agent --task chapter-1-chunk-2
+
+# Abandoned claim: explicitly release it, invalidating its old token.
+tsundoku agent release --project ./novel-agent \
+  --task chapter-1-chunk-2 --token unique-claim-token
+
+# Export completed chapters; this can be rerun safely.
+tsundoku agent export --project ./novel-agent
+```
+
+`status` lists outstanding task IDs, workers, and tokens, so claims can be recovered
+if a process exits before saving its JSON response. Accepted results remain in
+`work.sqlite3`. Originals are in `Original/`; exported text is in
+`translations/novel-title.txt` and `translations/chapter-N.txt`, including translated
+chapter titles. Incomplete chapters are not exported. Each exported file is
+replaced atomically. Use a local filesystem for the workspace, not a network share;
+back it up while no commands are modifying it. Do not edit the database by hand.
+Only one process may prepare a workspace at a time; claims/submissions support
+concurrent processes through SQLite transactions.
+
+### Architecture
+
+- `src/work_queue.rs`: generic durable tasks with JSON payloads/results, dependencies,
+  explicit claims, claim tokens, and transactional state changes. It contains no
+  translation or LLM logic and can support name-scout tasks later.
+- `src/agent_translation.rs`: translation task generation, validation, sequential
+  context, and assembly of completed chapters.
+- `src/agent_cli.rs`: JSON command adapter, scraping/preparation, and file export.
+
+The existing URL-based API translation mode is unchanged. Agent-driven name
+scouting is not implemented yet.
 
 ## How It Works
 

@@ -42,6 +42,32 @@ pub fn split_text_into_line_chunks(text: &str, chunk_size: usize) -> Vec<String>
     chunks
 }
 
+/// Splits source text without losing whitespace, with a hard Unicode character limit.
+/// Prefers the last newline within each window. A zero limit returns no chunks;
+/// callers accepting user input should reject zero before invoking this function.
+pub fn split_text_preserving_boundaries(text: &str, max_chars: usize) -> Vec<String> {
+    if max_chars == 0 {
+        return Vec::new();
+    }
+    let mut rest = text;
+    let mut chunks = Vec::new();
+    while !rest.is_empty() {
+        let end = rest
+            .char_indices()
+            .nth(max_chars)
+            .map(|(i, _)| i)
+            .unwrap_or(rest.len());
+        let boundary = if end < rest.len() {
+            rest[..end].rfind('\n').map(|i| i + 1).unwrap_or(end)
+        } else {
+            end
+        };
+        chunks.push(rest[..boundary].to_string());
+        rest = &rest[boundary..];
+    }
+    chunks
+}
+
 /// Checks if an HTTP response is successful, and if not, returns a detailed error.
 ///
 /// This helper extracts both the status code and response body for better error messages.
@@ -68,6 +94,28 @@ pub async fn check_response_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_chunking_is_lossless_and_unicode_bounded() {
+        for text in [
+            "가나다라마바",
+            "first\n\n second\n",
+            "漢字と長い行。\n다음 줄",
+            "\n \n",
+        ] {
+            for limit in 1..10 {
+                let chunks = split_text_preserving_boundaries(text, limit);
+                assert_eq!(chunks.concat(), text);
+                assert!(
+                    chunks
+                        .iter()
+                        .all(|c| !c.is_empty() && c.chars().count() <= limit)
+                );
+            }
+        }
+        assert!(split_text_preserving_boundaries("", 3).is_empty());
+        assert!(split_text_preserving_boundaries("test", 0).is_empty());
+    }
 
     #[test]
     fn test_split_empty_text() {

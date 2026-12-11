@@ -188,6 +188,36 @@ pub struct PromptsConfig {
     pub name_scout: String,
 }
 
+impl PromptsConfig {
+    /// Adapts configured prompts to a platform's source language without changing the config file.
+    /// Japanese prompts are preserved verbatim for existing platforms.
+    pub fn for_language(&self, language: crate::scrapers::SourceLanguage) -> Self {
+        if language == crate::scrapers::SourceLanguage::Japanese {
+            return self.clone();
+        }
+        let adapt = |prompt: &str| {
+            prompt
+                .replace("Japanese", "Korean")
+                .replace("japanese", "korean")
+                .replace("romaji", "Korean romanization")
+        };
+        Self {
+            title_translation: format!(
+                "{}\nThe source language is Korean. Use established English names for recognizable fictional characters.",
+                adapt(&self.title_translation)
+            ),
+            content_translation: format!(
+                "{}\nThe source language is Korean. Use established English names for recognizable fictional characters. Render Korean forms of address naturally in context; do not introduce Japanese honorifics.",
+                adapt(&self.content_translation)
+            ),
+            name_scout: format!(
+                "{}\nThe source language is Korean. Prefer established English names for recognizable fictional characters (for example, 말포이 = Malfoy), not phonetic Korean romanizations. Extract exact name parts without attached Korean particles or forms of address. Preserve the JSON schema above.",
+                adapt(&self.name_scout)
+            ),
+        }
+    }
+}
+
 impl Default for PromptsConfig {
     fn default() -> Self {
         Self {
@@ -365,6 +395,24 @@ impl Config {
 mod tests {
     use super::*;
     use tempfile::NamedTempFile;
+
+    #[test]
+    fn test_language_prompts() {
+        use crate::scrapers::SourceLanguage;
+        let prompts = PromptsConfig::default();
+        let japanese = prompts.for_language(SourceLanguage::Japanese);
+        assert_eq!(japanese.name_scout, prompts.name_scout);
+        let korean = prompts.for_language(SourceLanguage::Korean);
+        assert!(korean.title_translation.contains("Korean to English"));
+        assert!(
+            korean
+                .content_translation
+                .contains("source language is Korean")
+        );
+        assert!(korean.name_scout.contains("말포이 = Malfoy"));
+        assert!(!korean.name_scout.contains("romaji"));
+        assert!(korean.name_scout.contains("family|given|unknown"));
+    }
 
     #[test]
     fn test_default_config() {

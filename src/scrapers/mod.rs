@@ -4,10 +4,12 @@
 //! along with common data types for novels and chapters.
 
 mod kakuyomu;
+mod novelpia;
 mod pixiv;
 mod syosetu;
 
 pub use kakuyomu::KakuyomuScraper;
+pub use novelpia::NovelpiaScraper;
 pub use pixiv::PixivScraper;
 pub use syosetu::SyosetuScraper;
 
@@ -16,10 +18,19 @@ use crate::error::ScraperError;
 use async_trait::async_trait;
 use std::time::Duration;
 
+/// Original language used by a novel platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceLanguage {
+    /// Japanese source text.
+    Japanese,
+    /// Korean source text.
+    Korean,
+}
+
 /// Information about a novel.
 #[derive(Debug, Clone)]
 pub struct NovelInfo {
-    /// The novel's title in Japanese.
+    /// The novel's title in its original language.
     pub title: String,
 
     /// Base URL for the novel (used to fetch chapter list).
@@ -87,6 +98,11 @@ pub trait Scraper: Send + Sync {
     /// Returns the identifier used in file paths (lowercase, no spaces).
     fn id(&self) -> &'static str;
 
+    /// Returns the source language used by this platform.
+    fn source_language(&self) -> SourceLanguage {
+        SourceLanguage::Japanese
+    }
+
     /// Checks if this scraper can handle the given URL.
     fn can_handle(&self, url: &str) -> bool;
 
@@ -112,6 +128,7 @@ impl ScraperRegistry {
             Box::new(SyosetuScraper::new(config.clone())),
             Box::new(KakuyomuScraper::new(config.clone())),
             Box::new(PixivScraper::new(config.clone())),
+            Box::new(NovelpiaScraper::new(config.clone())),
         ];
 
         Self { scrapers }
