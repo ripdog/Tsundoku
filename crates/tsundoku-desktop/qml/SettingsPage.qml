@@ -1,0 +1,235 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls as Controls
+import org.kde.kirigami as Kirigami
+import nz.tsundoku.app
+
+/// Edits the shared configuration file. Changes apply to the next job.
+Kirigami.ScrollablePage {
+    id: page
+    title: "Settings"
+
+    property var config: null
+    property var info: null
+    property var notes: []
+    property bool dirty: false
+
+    function reload() {
+        const value = applicationWindow().unwrap(Backend.settings())
+        if (value === null)
+            return
+        info = value
+        config = value.config
+        dirty = false
+    }
+
+    /// Sets a field by dotted path, e.g. "translation.workers".
+    function set(path, value) {
+        const keys = path.split(".")
+        let target = config
+        for (let i = 0; i < keys.length - 1; i++)
+            target = target[keys[i]]
+        target[keys[keys.length - 1]] = value
+        dirty = true
+    }
+
+    function save() {
+        const value = applicationWindow().unwrap(Backend.saveSettings(JSON.stringify(config)))
+        if (value === null)
+            return
+        notes = value
+        dirty = false
+        applicationWindow().showPassiveNotification("Settings saved")
+    }
+
+    actions: [
+        Kirigami.Action {
+            text: "Save"
+            icon.name: "document-save"
+            enabled: page.dirty
+            onTriggered: page.save()
+        },
+        Kirigami.Action {
+            text: "Revert"
+            icon.name: "edit-undo"
+            enabled: page.dirty
+            onTriggered: page.reload()
+        }
+    ]
+
+    Component.onCompleted: reload()
+
+    ColumnLayout {
+        spacing: Kirigami.Units.largeSpacing
+
+        Repeater {
+            model: page.notes
+            delegate: Kirigami.InlineMessage {
+                required property string modelData
+                Layout.fillWidth: true
+                visible: true
+                type: Kirigami.MessageType.Warning
+                text: modelData
+            }
+        }
+
+        Kirigami.FormLayout {
+            Layout.fillWidth: true
+            visible: page.config !== null
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Translation model"
+            }
+            Controls.TextField {
+                Kirigami.FormData.label: "API address:"
+                Layout.fillWidth: true
+                text: page.config ? page.config.api.base_url : ""
+                onTextEdited: page.set("api.base_url", text)
+            }
+            Controls.TextField {
+                Kirigami.FormData.label: "Model:"
+                Layout.fillWidth: true
+                text: page.config ? page.config.api.model : ""
+                onTextEdited: page.set("api.model", text)
+            }
+            Kirigami.PasswordField {
+                Kirigami.FormData.label: "API key:"
+                Layout.fillWidth: true
+                text: page.config ? page.config.api.key : ""
+                onTextEdited: page.set("api.key", text)
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Name scouting model"
+            }
+            Controls.CheckBox {
+                id: separateScout
+                text: "Use a different model to find names"
+                checked: page.config !== null && page.config.scout_api !== null
+                onToggled: {
+                    page.set("scout_api", checked ? Object.assign({}, page.config.api) : null)
+                    page.config = page.config
+                }
+            }
+            Controls.TextField {
+                Kirigami.FormData.label: "API address:"
+                Layout.fillWidth: true
+                visible: separateScout.checked
+                text: page.config && page.config.scout_api ? page.config.scout_api.base_url : ""
+                onTextEdited: page.set("scout_api.base_url", text)
+            }
+            Controls.TextField {
+                Kirigami.FormData.label: "Model:"
+                Layout.fillWidth: true
+                visible: separateScout.checked
+                text: page.config && page.config.scout_api ? page.config.scout_api.model : ""
+                onTextEdited: page.set("scout_api.model", text)
+            }
+            Kirigami.PasswordField {
+                Kirigami.FormData.label: "API key:"
+                Layout.fillWidth: true
+                visible: separateScout.checked
+                text: page.config && page.config.scout_api ? page.config.scout_api.key : ""
+                onTextEdited: page.set("scout_api.key", text)
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Translating"
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Chapters at once:"
+                from: 1
+                to: 16
+                value: page.config ? page.config.translation.workers : 1
+                onValueModified: page.set("translation.workers", value)
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Characters per request:"
+                from: 500
+                to: 50000
+                stepSize: 500
+                editable: true
+                value: page.config ? page.config.translation.chunk_size_chars : 4000
+                onValueModified: page.set("translation.chunk_size_chars", value)
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Attempts per request:"
+                from: 1
+                to: 10
+                value: page.config ? page.config.translation.retries : 3
+                onValueModified: page.set("translation.retries", value)
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Earlier requests as context:"
+                from: 0
+                to: 20
+                value: page.config ? page.config.translation.history_length : 5
+                onValueModified: page.set("translation.history_length", value)
+            }
+            Controls.CheckBox {
+                Kirigami.FormData.label: "Paragraph matching:"
+                text: "Number paragraphs so the original can be shown beside each one"
+                checked: page.config ? page.config.translation.paragraph_markers : true
+                onToggled: page.set("translation.paragraph_markers", checked)
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Finding names"
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Chapters at once:"
+                from: 1
+                to: 16
+                value: page.config ? page.config.name_scout.workers : 1
+                onValueModified: page.set("name_scout.workers", value)
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Downloading"
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Seconds between pages:"
+                from: 0
+                to: 60
+                value: page.config ? Math.round(page.config.scraping.delay_between_requests_sec) : 1
+                onValueModified: page.set("scraping.delay_between_requests_sec", value)
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Files"
+            }
+            Controls.CheckBox {
+                id: textFiles
+                Kirigami.FormData.label: "Text files:"
+                text: "Also save stories as text files"
+                checked: page.config ? page.config.paths.write_text_files : true
+                onToggled: page.set("paths.write_text_files", checked)
+            }
+            Controls.TextField {
+                Kirigami.FormData.label: "Text file folder:"
+                Layout.fillWidth: true
+                enabled: textFiles.checked
+                text: page.config ? page.config.paths.output_directory : ""
+                onTextEdited: page.set("paths.output_directory", text)
+            }
+            Controls.Label {
+                Kirigami.FormData.label: "Library:"
+                Layout.fillWidth: true
+                wrapMode: Text.WrapAnywhere
+                text: page.info ? page.info.library_path : ""
+            }
+            Controls.Label {
+                Kirigami.FormData.label: "Settings file:"
+                Layout.fillWidth: true
+                wrapMode: Text.WrapAnywhere
+                text: page.info ? page.info.config_path + " (prompts can be edited there)" : ""
+            }
+        }
+    }
+}

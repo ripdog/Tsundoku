@@ -121,6 +121,10 @@ fn newest_translation_shows_unless_another_is_preferred() {
         ["old-model", "new-model"]
     );
     assert_eq!(library.chapters(&novel()).unwrap()[0].translations, 2);
+    assert_eq!(
+        library.current_titles(&novel()).unwrap()[&1],
+        "Title by old-model"
+    );
 }
 
 #[test]

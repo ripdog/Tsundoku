@@ -6,11 +6,121 @@ import nz.tsundoku.app
 Kirigami.ApplicationWindow {
     id: root
     title: "Tsundoku"
-    width: 1000
-    height: 700
+    width: 1100
+    height: 760
+    minimumWidth: Kirigami.Units.gridUnit * 22
 
+    /// The drawer section on show: library, jobs or settings.
+    property string section: Backend.startupError === "" ? "library" : ""
+
+    /// Parses a backend response; shows its error and returns null on failure.
+    function unwrap(json) {
+        const response = JSON.parse(json)
+        if (!response.ok) {
+            showPassiveNotification(response.error, "long")
+            return null
+        }
+        return response.value
+    }
+
+    function showLibrary() {
+        section = "library"
+        pageStack.clear()
+        pageStack.push(libraryPage)
+    }
+
+    function showJobs() {
+        section = "jobs"
+        pageStack.clear()
+        pageStack.push(jobsPage)
+    }
+
+    function showSettings() {
+        section = "settings"
+        pageStack.clear()
+        pageStack.push(settingsPage)
+    }
+
+    function openNovel(key) {
+        pageStack.push(novelPage, { novelKey: key })
+    }
+
+    function openReader(key, number) {
+        pageStack.push(readerPage, { novelKey: key, number: number })
+    }
+
+    function reviewNames(jobId) {
+        pageStack.push(nameReviewPage, { jobId: jobId })
+    }
+
+    /// Opens the add-job dialog, optionally for a known novel to translate again.
+    function addJob(url, retranslate) {
+        addJobDialog.open(url || "", !!retranslate)
+    }
+
+    globalDrawer: Kirigami.GlobalDrawer {
+        isMenu: false
+        modal: !root.wideScreen
+        collapsible: true
+        collapsed: !root.wideScreen
+        showHeaderWhenCollapsed: true
+        actions: [
+            Kirigami.Action {
+                text: "Library"
+                checkable: true
+                checked: root.section === "library"
+                icon.name: "bookmarks"
+                onTriggered: root.showLibrary()
+            },
+            Kirigami.Action {
+                text: "Jobs"
+                checkable: true
+                checked: root.section === "jobs"
+                icon.name: "view-task"
+                onTriggered: root.showJobs()
+            },
+            Kirigami.Action {
+                text: "Settings"
+                checkable: true
+                checked: root.section === "settings"
+                icon.name: "settings-configure"
+                onTriggered: root.showSettings()
+            }
+        ]
+    }
+
+    pageStack.initialPage: Backend.startupError === "" ? libraryPage : errorPage
+    pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
+
+    Component {
+        id: errorPage
+        Kirigami.Page {
+            title: "Tsundoku"
+            Kirigami.PlaceholderMessage {
+                anchors.centerIn: parent
+                width: parent.width - Kirigami.Units.gridUnit * 4
+                icon.name: "dialog-error"
+                text: "Tsundoku could not start"
+                explanation: Backend.startupError
+            }
+        }
+    }
+
+    Component { id: libraryPage; LibraryPage {} }
+    Component { id: novelPage; NovelPage {} }
+    Component { id: readerPage; ReaderPage {} }
+    Component { id: jobsPage; JobsPage {} }
+    Component { id: nameReviewPage; NameReviewPage {} }
+    Component { id: settingsPage; SettingsPage {} }
+
+    AddJobDialog {
+        id: addJobDialog
+    }
+
+    // Development aid: TSUNDOKU_SNAPSHOT=<file> saves an image of the window
+    // and quits; TSUNDOKU_SNAPSHOT_PAGE picks what to show first.
     Timer {
-        running: Backend.snapshotPath !== ""
+        id: snapshotTimer
         interval: 1500
         onTriggered: {
             Backend.snapshot(root)
@@ -18,11 +128,47 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    pageStack.initialPage: Kirigami.Page {
-        title: "Library"
-        Controls.Label {
-            anchors.centerIn: parent
-            text: "Tsundoku " + Backend.version
+    Connections {
+        id: reviewWatch
+        target: Backend
+        enabled: false
+        function onQueueChanged() {
+            const jobs = root.unwrap(Backend.jobs()) || []
+            const waiting = jobs.find(job => job.state === "needs_review" && job.status.review_file)
+            if (waiting === undefined)
+                return
+            reviewWatch.enabled = false
+            root.reviewNames(waiting.id)
+            snapshotTimer.start()
         }
+    }
+
+    Component.onCompleted: {
+        if (Backend.snapshotPath === "")
+            return
+        const page = Backend.snapshotPage
+        const novels = page === "" ? [] : (unwrap(Backend.novels()) || [])
+        if (page === "jobs") {
+            showJobs()
+        } else if (page === "settings") {
+            showSettings()
+        } else if (page === "review") {
+            // Waits for a job to stop for name review, then shows it.
+            showJobs()
+            reviewWatch.enabled = true
+            return
+        } else if (page === "add") {
+            addJob("https://ncode.syosetu.com/n1234ab/")
+        } else if ((page === "novel" || page === "names") && novels.length > 0) {
+            openNovel(novels[0].key)
+            if (page === "names")
+                Qt.callLater(() => pageStack.currentItem.showNames())
+        } else if ((page === "reader" || page === "original") && novels.length > 0) {
+            openNovel(novels[0].key)
+            openReader(novels[0].key, 1)
+            if (page === "original")
+                Qt.callLater(() => pageStack.currentItem.flipLanguage())
+        }
+        snapshotTimer.start()
     }
 }

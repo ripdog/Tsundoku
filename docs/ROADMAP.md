@@ -1,6 +1,6 @@
 # Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
 
-Status: Phases 0–2 done; Phase 3 next. Last revised 2026-12-12.
+Status: Phases 0–3 done; Phase 4 next. Last revised 2026-12-12.
 
 ## Goals
 
@@ -17,7 +17,8 @@ Status: Phases 0–2 done; Phase 3 next. Last revised 2026-12-12.
 |---|---|
 | Who runs jobs | Every device runs its own jobs independently. Results sync; jobs themselves do not. |
 | Sync transport | Self-hosted relay server that only ever sees ciphertext. Single user, one vault. |
-| Desktop UI | Qt Quick/QML via cxx-qt. |
+| Desktop UI | Qt Quick/QML via cxx-qt, with Kirigami. Linux first. |
+| Desktop jobs | A persistent queue on each device that runs one job at a time. |
 | Android UI | Native Kotlin + Jetpack Compose, calling the Rust core through UniFFI. |
 | Secrets | API keys and site cookies always sync (encrypted like everything else). |
 | Original text | Always kept and viewable; reader can flip between translation and source at the same position. |
@@ -183,10 +184,28 @@ Known limitations, accepted for v1:
   folder title; alignment JSON is verbose (~13 KB per chapter) and could be compacted
   before sync.
 
-### Phase 3: Desktop app (cxx-qt + QML)
+### Phase 3: Desktop app (cxx-qt + QML) (done)
 - Library view; reader (themes, fonts, line spacing, paged/scroll, glossary, translation picker,
   paragraph "show original", whole-chapter language flip with position preserved).
 - Job manager (start/monitor/pause/resume/cancel), name-review editor, settings.
+- As built: `crates/tsundoku-desktop` (Kirigami, Linux only so far). It is left out of the
+  workspace's default members, so `cargo build` needs no Qt; build it with
+  `cargo build -p tsundoku-desktop`. The bridge is thin: views are plain Rust in
+  `views.rs`, tested without Qt, and reach QML as JSON.
+- Jobs go through `tsundoku_core::queue::JobQueue`: one job runs at a time, and the queue
+  is saved to `queue.json` beside the library, so it survives restarts (a running job
+  starts again; a paused one comes back on hold). The queue is device-local and never syncs.
+- The reader scrolls (no paged mode yet). Flipping languages maps the top visible row
+  through the translation's alignment; the position saved is in source-paragraph
+  coordinates, so it carries across translations and devices. Each paragraph can show its
+  original inline. Reader preferences (theme, font, size, spacing, width) are per device.
+- The glossary is the novel's name list, editable in place; edits apply to later
+  translations. Name review happens in the app, editing the same review file the CLI uses.
+- Settings edit the shared config file; prompts are still edited in the file.
+- `TSUNDOKU_SNAPSHOT=<png>` (with `TSUNDOKU_SNAPSHOT_PAGE`) renders a page offscreen and
+  quits, for checking the UI without a display.
+- Left for later: a paged reader mode; Windows and macOS builds; building the desktop app
+  in the release workflow and packaging it (Phase 6).
 
 ### Phase 4: Sync
 - Crypto layer (suite-tagged envelopes), op replication, blob transfer, relay server, QR pairing, optional recovery passphrase.

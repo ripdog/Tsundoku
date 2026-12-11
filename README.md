@@ -14,6 +14,8 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Persistent name mapping with vote-based consensus
 - Incremental progress saving and resume capability
 - Streaming translation with real-time progress display
+- Desktop app (Linux, Qt/Kirigami): library, a reader that flips between the translation
+  and the original at the same place, a job queue with in-app name review, and settings
 
 ## Installation
 
@@ -410,17 +412,31 @@ the rest keep following the votes. The file is deleted once the review is done.
 cargo build
 ```
 
+The desktop app is not built by default, because it needs Qt. To build it you need
+Qt 6 (Base and Declarative) and Kirigami 6 (on Arch: `qt6-declarative kirigami`):
+
+```bash
+cargo build -p tsundoku-desktop
+```
+
 ### Testing
 
 ```bash
 cargo test
+cargo test -p tsundoku-desktop   # needs Qt, as above
 ```
 
 ### Running
 
 ```bash
 cargo run -- https://ncode.syosetu.com/n1234ab/
+cargo run -p tsundoku-desktop
 ```
+
+`TSUNDOKU_SNAPSHOT=page.png` makes the desktop app save an image of its window and quit
+(with `QT_QPA_PLATFORM=offscreen` it needs no display). `TSUNDOKU_SNAPSHOT_PAGE` picks
+what to show: `novel`, `reader`, `original`, `names`, `jobs`, `review`, `add` or
+`settings`.
 
 ### Creating a Release
 

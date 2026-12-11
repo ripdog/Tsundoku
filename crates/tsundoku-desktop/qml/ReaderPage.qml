@@ -1,0 +1,464 @@
+import QtCore
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls as Controls
+import org.kde.kirigami as Kirigami
+import org.kde.kirigami.delegates as Delegates
+import nz.tsundoku.app
+
+/// Reads one chapter, in translation or in the original, keeping the place
+/// when flipping between them.
+Kirigami.ScrollablePage {
+    id: page
+
+    required property string novelKey
+    required property int number
+    /// The translation shown; empty for the current one.
+    property string translationId: ""
+    /// Showing the original instead of the translation.
+    property bool original: false
+    property var view: null
+
+    readonly property bool hasTranslation: view !== null && view.paragraphs.length > 0
+    readonly property bool showingOriginal: original || !hasTranslation
+    readonly property var rows: view === null ? [] : (showingOriginal ? view.original : view.paragraphs)
+    readonly property var colors: themes[prefs.theme] || themes.paper
+
+    readonly property var themes: ({
+        paper: { background: "#f7f3ea", text: "#2b2823", muted: "#7c7467", selection: "#e3c9a0" },
+        sepia: { background: "#efe0c2", text: "#46351f", muted: "#86704f", selection: "#d6b582" },
+        night: { background: "#17191a", text: "#d2cdc3", muted: "#8a857c", selection: "#4a4033" },
+        system: {
+            background: Kirigami.Theme.backgroundColor,
+            text: Kirigami.Theme.textColor,
+            muted: Kirigami.Theme.disabledTextColor,
+            selection: Kirigami.Theme.highlightColor
+        }
+    })
+
+    title: view ? view.novel_title : ""
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    background: Rectangle { color: page.colors.background }
+
+    Settings {
+        id: prefs
+        category: "Reader"
+        property string theme: "paper"
+        property string fontFamily: ""
+        property real fontSize: 20
+        property real lineHeight: 1.7
+        /// Column width in multiples of the font size.
+        property real columnWidth: 34
+    }
+
+    readonly property string fontFamily: prefs.fontFamily || Kirigami.Theme.defaultFont.family
+
+    function escapeHtml(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+
+    function styled(text) {
+        return "<p style=\"line-height:" + Math.round(prefs.lineHeight * 100) + "%\">"
+               + escapeHtml(text) + "</p>"
+    }
+
+    /// Loads a chapter. Resumes at the saved position if it is in this chapter.
+    function load(chapter, translation) {
+        const value = applicationWindow().unwrap(
+            Backend.reader(novelKey, chapter, translation, original))
+        if (value === null)
+            return
+        number = chapter
+        view = value
+        translationId = value.translation_id || ""
+        if (value.resume_row !== null)
+            scrollSoon(value.resume_row, value.resume_fraction)
+        else
+            scrollSoon(0, 0)
+    }
+
+    function goTo(chapter) {
+        if (chapter === null || chapter === undefined)
+            return
+        savePosition()
+        load(chapter, "")
+    }
+
+    /// The top visible row and how far through it the view is.
+    function currentPosition() {
+        const row = list.indexAt(list.width / 2, list.contentY + 1)
+        if (row < 0)
+            return { row: 0, fraction: 0 }
+        const item = list.itemAtIndex(row)
+        const fraction = item ? (list.contentY - item.y) / Math.max(1, item.height) : 0
+        return { row: row, fraction: Math.max(0, Math.min(1, fraction)) }
+    }
+
+    function scrollTo(row, fraction) {
+        if (row <= 0 && fraction <= 0) {
+            list.positionViewAtBeginning()
+            return
+        }
+        list.positionViewAtIndex(row, ListView.Beginning)
+        const item = list.itemAtIndex(row)
+        if (item)
+            list.contentY = item.y + fraction * item.height
+    }
+
+    function scrollSoon(row, fraction) {
+        pendingScroll = { row: row, fraction: fraction }
+        scrollTimer.restart()
+    }
+    property var pendingScroll: null
+
+    function savePosition() {
+        if (view === null || rows.length === 0)
+            return
+        const position = currentPosition()
+        Backend.savePosition(novelKey, number, translationId, showingOriginal,
+                             position.row, position.fraction)
+    }
+
+    function flipLanguage() {
+        if (!hasTranslation) {
+            applicationWindow().showPassiveNotification("This chapter has no translation yet")
+            return
+        }
+        const position = currentPosition()
+        const target = applicationWindow().unwrap(Backend.flip(
+            novelKey, number, translationId, showingOriginal, position.row, position.fraction))
+        original = !original
+        if (target !== null)
+            scrollSoon(target.row, target.fraction)
+    }
+
+    function enqueueChapter(retranslate) {
+        if (!view.novel_url)
+            return
+        const request = { url: view.novel_url, start: number, end: number,
+                          scout: false, retranslate: retranslate }
+        if (applicationWindow().unwrap(Backend.enqueue(JSON.stringify(request))) !== null)
+            applicationWindow().showPassiveNotification("Added to the job queue")
+    }
+
+    Component.onCompleted: load(number, "")
+    Component.onDestruction: savePosition()
+
+    Timer {
+        id: scrollTimer
+        interval: 0
+        onTriggered: {
+            if (page.pendingScroll !== null) {
+                page.scrollTo(page.pendingScroll.row, page.pendingScroll.fraction)
+                page.pendingScroll = null
+            }
+        }
+    }
+
+    Timer {
+        id: saveTimer
+        interval: 1000
+        onTriggered: page.savePosition()
+    }
+
+    actions: [
+        Kirigami.Action {
+            text: "Previous"
+            icon.name: "go-previous"
+            enabled: page.view !== null && page.view.previous !== null
+            shortcut: "Ctrl+PgUp"
+            displayHint: Kirigami.DisplayHint.IconOnly
+            onTriggered: page.goTo(page.view.previous)
+        },
+        Kirigami.Action {
+            text: page.showingOriginal ? "Translation" : "Original"
+            icon.name: "languages"
+            checkable: true
+            checked: page.showingOriginal
+            enabled: page.hasTranslation
+            shortcut: "O"
+            tooltip: "Switch languages at the same place (O)"
+            onTriggered: {
+                // Keep the check state driven by the binding, not the click.
+                checked = Qt.binding(() => page.showingOriginal)
+                page.flipLanguage()
+            }
+        },
+        Kirigami.Action {
+            text: "Next"
+            icon.name: "go-next"
+            enabled: page.view !== null && page.view.next !== null
+            shortcut: "Ctrl+PgDown"
+            displayHint: Kirigami.DisplayHint.IconOnly
+            onTriggered: page.goTo(page.view.next)
+        },
+        Kirigami.Action {
+            text: "Text Settings"
+            icon.name: "preferences-desktop-font"
+            displayHint: Kirigami.DisplayHint.IconOnly
+            onTriggered: textDialog.open()
+        },
+        Kirigami.Action {
+            text: "Translations…"
+            icon.name: "view-list-details"
+            enabled: page.view !== null && page.view.translations.length > 1
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: translationsDialog.open()
+        },
+        Kirigami.Action {
+            text: "Names…"
+            icon.name: "im-user"
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: namesDialog.open()
+        },
+        Kirigami.Action {
+            text: "Translate This Chapter Again"
+            icon.name: "view-refresh"
+            enabled: page.hasTranslation && page.view !== null && !!page.view.novel_url
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: page.enqueueChapter(true)
+        }
+    ]
+
+    ListView {
+        id: list
+        model: page.rows
+        spacing: 0
+        reuseItems: false
+        onContentYChanged: saveTimer.restart()
+
+        readonly property real columnWidth: Math.min(width - Kirigami.Units.gridUnit * 4,
+                                                     prefs.fontSize * prefs.columnWidth)
+
+        header: ColumnLayout {
+            width: list.width
+            spacing: Kirigami.Units.smallSpacing
+
+            Kirigami.InlineMessage {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: list.columnWidth
+                Layout.topMargin: Kirigami.Units.largeSpacing
+                visible: page.view !== null && !page.hasTranslation
+                type: Kirigami.MessageType.Information
+                text: "This chapter is not translated yet."
+                actions: [
+                    Kirigami.Action {
+                        text: "Translate"
+                        icon.name: "languages"
+                        enabled: page.view !== null && !!page.view.novel_url
+                        onTriggered: page.enqueueChapter(false)
+                    }
+                ]
+            }
+
+            Controls.Label {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: list.columnWidth
+                Layout.topMargin: Kirigami.Units.gridUnit * 2
+                text: page.view === null ? ""
+                      : "Chapter " + page.number
+                        + (page.showingOriginal || page.view.translations.length < 2 ? ""
+                           : " · " + (page.view.translations.find(t => t.shown) || {}).model)
+                color: page.colors.muted
+                font.family: page.fontFamily
+                font.pixelSize: prefs.fontSize * 0.75
+                font.capitalization: Font.AllUppercase
+                font.letterSpacing: 1
+            }
+            TextEdit {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: list.columnWidth
+                Layout.bottomMargin: Kirigami.Units.gridUnit * 1.5
+                readOnly: true
+                selectByMouse: true
+                wrapMode: TextEdit.Wrap
+                text: page.view === null ? ""
+                      : (page.showingOriginal ? page.view.title
+                         : (page.view.translated_title || page.view.title))
+                color: page.colors.text
+                selectionColor: page.colors.selection
+                selectedTextColor: page.colors.text
+                font.family: page.fontFamily
+                font.pixelSize: prefs.fontSize * 1.5
+                font.weight: Font.DemiBold
+            }
+        }
+
+        delegate: Item {
+            id: paragraph
+            required property var modelData
+            required property int index
+            property bool expanded: false
+
+            width: ListView.view.width
+            implicitHeight: column.implicitHeight + prefs.fontSize * 0.7
+
+            HoverHandler { id: hover }
+
+            Controls.ToolButton {
+                anchors.right: column.left
+                anchors.rightMargin: Kirigami.Units.smallSpacing
+                anchors.top: column.top
+                visible: !page.showingOriginal && (hover.hovered || paragraph.expanded)
+                text: "原"
+                checkable: true
+                checked: paragraph.expanded
+                onToggled: paragraph.expanded = checked
+                Controls.ToolTip.text: "Show the original of this paragraph"
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+
+            ColumnLayout {
+                id: column
+                width: list.columnWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: prefs.fontSize * 0.3
+
+                TextEdit {
+                    Layout.fillWidth: true
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.RichText
+                    text: page.styled(paragraph.modelData.text)
+                    color: page.colors.text
+                    selectionColor: page.colors.selection
+                    selectedTextColor: page.colors.text
+                    font.family: page.fontFamily
+                    font.pixelSize: prefs.fontSize
+                }
+
+                TextEdit {
+                    Layout.fillWidth: true
+                    visible: paragraph.expanded && !page.showingOriginal
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.RichText
+                    text: visible ? page.styled((paragraph.modelData.original || []).join("\n")) : ""
+                    color: page.colors.muted
+                    selectionColor: page.colors.selection
+                    selectedTextColor: page.colors.text
+                    font.family: page.fontFamily
+                    font.pixelSize: prefs.fontSize * 0.9
+                }
+            }
+        }
+
+        footer: RowLayout {
+            width: list.width
+            height: Kirigami.Units.gridUnit * 6
+            Item { Layout.fillWidth: true }
+            Controls.Button {
+                text: "Previous Chapter"
+                icon.name: "go-previous"
+                visible: page.view !== null && page.view.previous !== null
+                onClicked: page.goTo(page.view.previous)
+            }
+            Controls.Button {
+                text: "Next Chapter"
+                icon.name: "go-next"
+                visible: page.view !== null && page.view.next !== null
+                onClicked: page.goTo(page.view.next)
+            }
+            Item { Layout.fillWidth: true }
+        }
+    }
+
+    NamesDialog {
+        id: namesDialog
+        novelKey: page.novelKey
+    }
+
+    Kirigami.Dialog {
+        id: translationsDialog
+        title: "Translations"
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        standardButtons: Kirigami.Dialog.Close
+
+        ColumnLayout {
+            spacing: 0
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                wrapMode: Text.Wrap
+                opacity: 0.8
+                text: "The chosen translation is shown on every device from now on."
+            }
+            Repeater {
+                model: page.view ? page.view.translations : []
+                delegate: Delegates.RadioSubtitleDelegate {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    text: modelData.model
+                    subtitle: new Date(modelData.created_ms).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                    checked: modelData.shown
+                    onClicked: {
+                        if (applicationWindow().unwrap(
+                                Backend.preferTranslation(page.novelKey, page.number, modelData.id)) !== null) {
+                            translationsDialog.close()
+                            page.load(page.number, "")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Kirigami.Dialog {
+        id: textDialog
+        title: "Text Settings"
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        standardButtons: Kirigami.Dialog.Close
+
+        Kirigami.FormLayout {
+            Controls.ComboBox {
+                Kirigami.FormData.label: "Theme:"
+                model: [
+                    { value: "paper", text: "Paper" },
+                    { value: "sepia", text: "Sepia" },
+                    { value: "night", text: "Night" },
+                    { value: "system", text: "System colours" }
+                ]
+                textRole: "text"
+                valueRole: "value"
+                currentIndex: Math.max(0, indexOfValue(prefs.theme))
+                onActivated: prefs.theme = currentValue
+            }
+            Controls.ComboBox {
+                Kirigami.FormData.label: "Font:"
+                model: ["Default"].concat(Qt.fontFamilies())
+                currentIndex: prefs.fontFamily === "" ? 0 : Math.max(0, find(prefs.fontFamily))
+                onActivated: prefs.fontFamily = currentIndex === 0 ? "" : currentText
+            }
+            Controls.SpinBox {
+                Kirigami.FormData.label: "Size:"
+                from: 10
+                to: 48
+                value: prefs.fontSize
+                onValueModified: prefs.fontSize = value
+            }
+            Controls.Slider {
+                Kirigami.FormData.label: "Line spacing:"
+                from: 1.0
+                to: 2.4
+                stepSize: 0.1
+                value: prefs.lineHeight
+                onMoved: prefs.lineHeight = value
+            }
+            Controls.Slider {
+                Kirigami.FormData.label: "Column width:"
+                from: 20
+                to: 60
+                stepSize: 1
+                value: prefs.columnWidth
+                onMoved: prefs.columnWidth = value
+            }
+        }
+    }
+}

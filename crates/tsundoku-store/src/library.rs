@@ -534,6 +534,33 @@ impl Library {
             .map(Option::flatten)
     }
 
+    /// The title of each chapter's current translation (preferred, else newest).
+    pub fn current_titles(&self, novel: &NovelKey) -> Result<BTreeMap<u32, String>, StoreError> {
+        let mut titles = BTreeMap::new();
+        let mut statement = self
+            .connection
+            .prepare("SELECT number, title FROM translations WHERE novel = ?1 ORDER BY hlc")?;
+        let rows = statement.query_map([novel.db_key()], |row| {
+            Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (number, title) = row?;
+            titles.insert(number, title);
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT p.number, t.title FROM preferred_translations p
+             JOIN translations t ON t.id = p.translation WHERE p.novel = ?1",
+        )?;
+        let rows = statement.query_map([novel.db_key()], |row| {
+            Ok((row.get::<_, u32>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (number, title) = row?;
+            titles.insert(number, title);
+        }
+        Ok(titles)
+    }
+
     /// A translation by id, with its text.
     pub fn translation(&self, id: &TranslationId) -> Result<Option<Translation>, StoreError> {
         let row = self

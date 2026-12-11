@@ -78,6 +78,11 @@ impl TranslationId {
         &self.0
     }
 
+    /// An id given as text, such as one a user interface handed back.
+    pub fn from_text(id: &str) -> Self {
+        Self(id.to_string())
+    }
+
     pub(crate) fn from_stored(id: String) -> Self {
         Self(id)
     }

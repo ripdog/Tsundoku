@@ -383,6 +383,11 @@ impl Config {
         Ok(())
     }
 
+    /// The output directory, with a leading `~/` expanded.
+    pub fn output_dir(&self) -> PathBuf {
+        crate::job::output::expand_path(&self.paths.output_directory)
+    }
+
     /// Returns the library database path, using config or the platform data directory.
     pub fn library_path(&self) -> Result<PathBuf, ConfigError> {
         match &self.paths.library_path {

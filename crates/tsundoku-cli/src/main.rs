@@ -192,7 +192,7 @@ async fn run_import(output_dir: Option<PathBuf>) -> Result<()> {
     let console = Console::new();
     console.section("Tsundoku - Import");
     let config = Config::load().context("Failed to load configuration")?;
-    let output_dir = output_dir.unwrap_or_else(|| config.paths.output_directory.clone());
+    let output_dir = output_dir.unwrap_or_else(|| config.output_dir());
     let names_dir = config.names_dir()?;
     let library = open_library(&config)?;
     console.info(&format!("Importing from: {}", output_dir.display()));

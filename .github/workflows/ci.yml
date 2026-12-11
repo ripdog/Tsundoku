@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  desktop:
+    # Arch has current Qt 6 and Kirigami packages.
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install Qt, Kirigami and Rust
+        run: pacman -Syu --noconfirm --needed base-devel git rustup qt6-base qt6-declarative kirigami
+      - uses: actions/checkout@v4
+      - run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p tsundoku-desktop
+      - run: cargo build -p tsundoku-desktop

@@ -75,6 +75,7 @@ crates/
 │       ├── name_mapping.rs # Name extraction and mapping
 │       ├── name_scout.rs   # LLM name extraction
 │       ├── import.rs       # `tsundoku import`: old story folders into the library
+│       ├── queue.rs        # Persistent job queue: one job at a time (desktop app)
 │       ├── work_queue.rs   # Durable SQLite task queue
 │       └── scrapers/
 │           ├── mod.rs      # Scraper trait and registry
@@ -83,14 +84,26 @@ crates/
 │           ├── pixiv.rs
 │           └── novelpia.rs
 ├── tsundoku-store/         # Library: SQLite op log, HLC, merge rules (sync-ready)
-└── tsundoku-cli/           # `tsundoku` binary
+├── tsundoku-cli/           # `tsundoku` binary
+│   ├── src/
+│   │   ├── main.rs         # Entry point, CLI handling
+│   │   ├── render.rs       # Prints job events, runs the name review prompt
+│   │   ├── console.rs      # Terminal output utilities
+│   │   └── agent_cli.rs    # `agent` subcommands
+│   └── tests/              # Integration tests that run the binary
+└── tsundoku-desktop/       # Desktop app (cxx-qt + Kirigami); not a default member
     ├── src/
-    │   ├── main.rs         # Entry point, CLI handling
-    │   ├── render.rs       # Prints job events, runs the name review prompt
-    │   ├── console.rs      # Terminal output utilities
-    │   └── agent_cli.rs    # `agent` subcommands
-    └── tests/              # Integration tests that run the binary
+    │   ├── main.rs         # Starts Qt and the service
+    │   ├── service.rs      # Runtime, library and job queue the UI works with
+    │   ├── views.rs        # What the pages show, as plain serializable Rust (tested)
+    │   └── bridge.rs       # `Backend` QML singleton: invokables return JSON
+    ├── qml/                # Pages and dialogs
+    └── cpp/                # Small C++ helpers (window snapshot)
 ```
+
+The desktop crate needs Qt 6 and Kirigami, so `cargo build`/`cargo test` skip it; use
+`-p tsundoku-desktop`. Keep logic in `views.rs` (or core) where it can be tested without
+Qt, and keep the bridge and QML thin.
 
 Library code never prints: it reports progress through `progress::Reporter` and
 `job::JobEvent`, and each frontend renders them.
