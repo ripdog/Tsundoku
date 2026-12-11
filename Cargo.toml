@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# The desktop app needs Qt; build it explicitly with `-p tsundoku-desktop`.
+default-members = ["crates/tsundoku-core", "crates/tsundoku-store", "crates/tsundoku-cli"]
 resolver = "3"
 
 [workspace.package]
@@ -30,6 +32,13 @@ toml = "0.9.10"
 url = "2.5.7"
 uuid = { version = "1.29.3", features = ["v4"] }
 which = "8.0.0"
+
+# Desktop app (needs Qt 6 development files)
+cxx = "1.0.206"
+cxx-qt = "0.10.0"
+cxx-qt-build = "0.10.0"
+cxx-qt-lib = { version = "0.10.0", features = ["qt_gui", "qt_qml"] }
+cxx-qt-lib-extras = "0.10.0"
 
 # Test-only
 wiremock = "0.6.5"

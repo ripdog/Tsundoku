@@ -1,0 +1,28 @@
+[package]
+name = "tsundoku-desktop"
+description = "Desktop reader and job manager for Tsundoku"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "tsundoku-desktop"
+path = "src/main.rs"
+
+[dependencies]
+tsundoku-core.workspace = true
+tsundoku-store.workspace = true
+
+anyhow.workspace = true
+cxx.workspace = true
+cxx-qt.workspace = true
+cxx-qt-lib.workspace = true
+cxx-qt-lib-extras.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+cxx-qt-build.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
