@@ -11,6 +11,7 @@ fn main() {
         "qml/NameReviewPage.qml",
         "qml/AddJobDialog.qml",
         "qml/SettingsPage.qml",
+        "qml/SyncPage.qml",
     ]);
     CxxQtBuilder::new_qml_module(module)
         .qt_module("Network")

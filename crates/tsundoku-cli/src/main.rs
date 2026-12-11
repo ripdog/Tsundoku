@@ -3,6 +3,7 @@
 mod agent_cli;
 mod console;
 mod render;
+mod sync_cli;
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
@@ -83,6 +84,13 @@ enum Command {
         /// Folder holding the story folders. Defaults to the configured output directory.
         output_dir: Option<PathBuf>,
     },
+    /// Sync the library and settings with your other devices (end-to-end encrypted).
+    ///
+    /// With no subcommand, syncs now. Jobs also sync before and after they run.
+    Sync {
+        #[command(subcommand)]
+        command: Option<sync_cli::SyncCommand>,
+    },
     /// Prepare, claim, submit, and inspect externally translated work as JSON.
     Agent {
         #[command(subcommand)]
@@ -102,6 +110,7 @@ async fn main() -> Result<()> {
     match args.command {
         Some(Command::Agent { command }) => return agent_cli::run(command).await,
         Some(Command::Import { output_dir }) => return run_import(output_dir).await,
+        Some(Command::Sync { command }) => return sync_cli::run(command).await,
         None => {}
     }
 
@@ -115,13 +124,23 @@ async fn main() -> Result<()> {
 
     // Load configuration
     console.step("Loading configuration...");
-    let mut config = Config::load().context("Failed to load configuration")?;
-    config.scraping.debug = args.debug;
-    if let Some(workers) = args.name_scout_workers {
-        config.name_scout.workers = workers.get();
-    }
-    if let Some(workers) = args.translation_workers {
-        config.translation.workers = workers.get();
+    let load_config = || -> Result<Config> {
+        let mut config = Config::load().context("Failed to load configuration")?;
+        config.scraping.debug = args.debug;
+        if let Some(workers) = args.name_scout_workers {
+            config.name_scout.workers = workers.get();
+        }
+        if let Some(workers) = args.translation_workers {
+            config.translation.workers = workers.get();
+        }
+        Ok(config)
+    };
+    let mut config = load_config()?;
+
+    // Bring in other devices' chapters, names and settings before deciding what to do.
+    let library = open_library(&config)?;
+    if sync_cli::auto_sync(&console, &library).await {
+        config = load_config()?;
     }
 
     // Check if this is first run (API key not configured)
@@ -167,13 +186,15 @@ async fn main() -> Result<()> {
         },
         retranslate: args.retranslate,
     };
-    let library = open_library(&config)?;
     let registry = ScraperRegistry::new(&config.scraping);
     let editor_command = config.paths.editor_command.clone();
-    let (handle, events) = job::spawn(config, registry, library, spec);
-    render::Renderer::new(console.clone(), editor_command)
+    let (handle, events) = job::spawn(config, registry, library.clone(), spec);
+    let outcome = render::Renderer::new(console.clone(), editor_command)
         .run(handle, events)
-        .await?;
+        .await;
+    // Share what was done, even if the job stopped part-way.
+    sync_cli::auto_sync(&console, &library).await;
+    outcome?;
 
     console.section("Done!");
     Ok(())
@@ -229,6 +250,8 @@ async fn run_import(output_dir: Option<PathBuf>) -> Result<()> {
     let report = import::import_folders(&library, output_dir, names_dir, Some(reporter))
         .await
         .context("Import failed")?;
+
+    sync_cli::auto_sync(&console, &library).await;
 
     let already = report
         .skipped

@@ -10,7 +10,7 @@ Kirigami.ApplicationWindow {
     height: 760
     minimumWidth: Kirigami.Units.gridUnit * 22
 
-    /// The drawer section on show: library, jobs or settings.
+    /// The drawer section on show: library, jobs, sync or settings.
     property string section: Backend.startupError === "" ? "library" : ""
 
     /// Parses a backend response; shows its error and returns null on failure.
@@ -33,6 +33,12 @@ Kirigami.ApplicationWindow {
         section = "jobs"
         pageStack.clear()
         pageStack.push(jobsPage)
+    }
+
+    function showSync() {
+        section = "sync"
+        pageStack.clear()
+        pageStack.push(syncPage)
     }
 
     function showSettings() {
@@ -80,6 +86,13 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.showJobs()
             },
             Kirigami.Action {
+                text: "Sync"
+                icon.name: "folder-sync"
+                checkable: true
+                checked: root.section === "sync"
+                onTriggered: root.showSync()
+            },
+            Kirigami.Action {
                 text: "Settings"
                 checkable: true
                 checked: root.section === "settings"
@@ -112,6 +125,7 @@ Kirigami.ApplicationWindow {
     Component { id: jobsPage; JobsPage {} }
     Component { id: nameReviewPage; NameReviewPage {} }
     Component { id: settingsPage; SettingsPage {} }
+    Component { id: syncPage; SyncPage {} }
 
     AddJobDialog {
         id: addJobDialog
@@ -152,6 +166,8 @@ Kirigami.ApplicationWindow {
             showJobs()
         } else if (page === "settings") {
             showSettings()
+        } else if (page === "sync") {
+            showSync()
         } else if (page === "review") {
             // Waits for a job to stop for name review, then shows it.
             showJobs()

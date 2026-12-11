@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 const APP_NAME: &str = "Tsundoku";
 
 /// Default config filename.
-const CONFIG_FILENAME: &str = "config.toml";
+pub(crate) const CONFIG_FILENAME: &str = "config.toml";
 
 /// Placeholder value for unconfigured API keys.
 const API_KEY_PLACEHOLDER: &str = "YOUR_API_KEY_HERE";

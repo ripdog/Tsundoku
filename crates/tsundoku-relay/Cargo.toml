@@ -1,0 +1,28 @@
+[package]
+name = "tsundoku-relay"
+description = "Tsundoku sync relay: stores and forwards ciphertext for one user's devices"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "tsundoku-relay"
+path = "src/main.rs"
+
+[dependencies]
+tsundoku-sync.workspace = true
+
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+dirs.workspace = true
+futures.workspace = true
+rcgen.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "signal"] }
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tsundoku-store.workspace = true
+serde_json.workspace = true

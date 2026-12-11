@@ -16,6 +16,8 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Streaming translation with real-time progress display
 - Desktop app (Linux, Qt/Kirigami): library, a reader that flips between the translation
   and the original at the same place, a job queue with in-app name review, and settings
+- Sync between devices through your own relay, end-to-end encrypted with post-quantum
+  cryptography: library, reading places, names and shared settings
 
 ## Installation
 
@@ -195,6 +197,65 @@ Netscape cookie files automatically.
 
 Tsundoku scans the config directory recursively, picks the most recently modified
 matching file, and sends those cookies to Pixiv requests.
+
+### Syncing Between Devices
+
+Tsundoku can keep the library, reading places, names and settings the same on several
+devices. Each device runs its own jobs, and their results sync. Everything goes through a
+relay that you host. The relay stores only data it can't read: the key exists only on
+your devices.
+
+Shared settings are API endpoints, models and keys, prompts, the translation and
+name-scout options, the scraping delay, and the Pixiv and Novelpia cookie files.
+Paths, worker counts and the text-file mirror stay per device.
+
+**1. Run a relay** on a machine every device can reach:
+
+```bash
+tsundoku-relay serve --listen 0.0.0.0:7443
+```
+
+The relay keeps its identity and database in its data folder (`--data`, or
+`TSUNDOKU_RELAY_DATA`; by default the platform data folder). It does its own TLS, with
+post-quantum key exchange, so put no HTTPS proxy in front of it: forward the TCP port
+directly. Devices recognise the relay by its fingerprint (`tsundoku-relay info`), not by a
+certificate.
+
+**2. Join the first device** with a setup code from the relay:
+
+```bash
+tsundoku-relay invite --address relay.example.net:7443
+tsundoku sync join
+```
+
+Paste the code when asked (in the desktop app: Sync → Code). A setup code works once and
+expires after 24 hours (`--hours` changes that). Then set a recovery passphrase, in case
+every device is lost:
+
+```bash
+tsundoku sync recovery
+```
+
+**3. Add more devices** with a pairing code from a device already in sync:
+
+```bash
+tsundoku sync add-device
+```
+
+Enter the code on the new device with `tsundoku sync join`, or under Sync in the app. A
+pairing code contains the vault key, so enter it only on your own devices. It works once,
+within 15 minutes.
+
+The desktop app syncs in the background while it runs. The CLI syncs before and after
+each job, and when you run `tsundoku sync`. Other commands: `tsundoku sync status`,
+`devices`, `remove <name or fingerprint>` and `leave`.
+
+Sync keys are kept in the system keyring (Secret Service or KWallet). Without a keyring
+they go in `sync-secrets.cbor` in the config folder, readable only by you. Set
+`TSUNDOKU_KEYRING=0` to always use the file.
+
+If every device is lost, make a new setup code on the relay and join with it: Tsundoku
+asks for the recovery passphrase and restores the vault.
 
 ### Novelpia and Korean Novels
 
@@ -419,12 +480,17 @@ Qt 6 (Base and Declarative) and Kirigami 6 (on Arch: `qt6-declarative kirigami`)
 cargo build -p tsundoku-desktop
 ```
 
+The relay is built with the workspace: `cargo build -p tsundoku-relay`.
+
 ### Testing
 
 ```bash
-cargo test
+TSUNDOKU_KEYRING=0 cargo test
 cargo test -p tsundoku-desktop   # needs Qt, as above
 ```
+
+`TSUNDOKU_KEYRING=0` keeps tests away from your system keyring. The sync tests in
+`crates/tsundoku-relay/tests/sync.rs` run a relay and several devices in-process.
 
 ### Running
 
@@ -435,8 +501,8 @@ cargo run -p tsundoku-desktop
 
 `TSUNDOKU_SNAPSHOT=page.png` makes the desktop app save an image of its window and quit
 (with `QT_QPA_PLATFORM=offscreen` it needs no display). `TSUNDOKU_SNAPSHOT_PAGE` picks
-what to show: `novel`, `reader`, `original`, `names`, `jobs`, `review`, `add` or
-`settings`.
+what to show: `novel`, `reader`, `original`, `names`, `jobs`, `review`, `add`,
+`settings` or `sync`.
 
 ### Creating a Release
 

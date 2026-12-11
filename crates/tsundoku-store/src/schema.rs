@@ -5,7 +5,8 @@ use rusqlite::Connection;
 
 /// Migrations, applied in order. Index + 1 is the schema version.
 /// Never edit a released migration; append a new one.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -103,7 +104,15 @@ CREATE TABLE reading_positions (
     position TEXT NOT NULL,
     hlc      TEXT NOT NULL
 ) WITHOUT ROWID;
-"#];
+"#,
+    r#"
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    hlc   TEXT NOT NULL
+) WITHOUT ROWID;
+"#,
+];
 
 /// Newest schema version this build understands.
 pub(crate) const VERSION: u32 = MIGRATIONS.len() as u32;

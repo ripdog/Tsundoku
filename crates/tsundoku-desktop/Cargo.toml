@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 tsundoku-core.workspace = true
 tsundoku-store.workspace = true
+tsundoku-sync.workspace = true
 
 anyhow.workspace = true
 cxx.workspace = true
@@ -20,6 +21,7 @@ cxx-qt-lib-extras.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+zeroize.workspace = true
 
 [build-dependencies]
 cxx-qt-build.workspace = true

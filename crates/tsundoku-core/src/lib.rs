@@ -17,6 +17,7 @@ pub mod name_scout;
 pub mod progress;
 pub mod queue;
 pub mod scrapers;
+pub mod sync;
 pub mod translator;
 pub mod utils;
 pub mod work_queue;

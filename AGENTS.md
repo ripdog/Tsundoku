@@ -76,6 +76,7 @@ crates/
 │       ├── name_scout.rs   # LLM name extraction
 │       ├── import.rs       # `tsundoku import`: old story folders into the library
 │       ├── queue.rs        # Persistent job queue: one job at a time (desktop app)
+│       ├── sync.rs         # Shared settings bridge, sync for frontends
 │       ├── work_queue.rs   # Durable SQLite task queue
 │       └── scrapers/
 │           ├── mod.rs      # Scraper trait and registry
@@ -83,12 +84,24 @@ crates/
 │           ├── kakuyomu.rs
 │           ├── pixiv.rs
 │           └── novelpia.rs
-├── tsundoku-store/         # Library: SQLite op log, HLC, merge rules (sync-ready)
+├── tsundoku-store/         # Library: SQLite op log, HLC, merge rules
+├── tsundoku-sync/          # Library: E2E crypto, wire protocol, relay client, sync engine, keys
+│   └── src/
+│       ├── crypto.rs       # Vault key envelopes, ML-DSA-87 + P-384 identities, recovery
+│       ├── code.rs         # Setup and pairing codes
+│       ├── protocol.rs     # CBOR messages; transport.rs: TLS (ML-KEM-1024 only), framing
+│       ├── client.rs       # Connection to the relay
+│       ├── engine.rs       # One sync round; background Syncer
+│       ├── setup.rs        # Joining, pairing, devices, recovery passphrase
+│       └── keys.rs         # Membership and secrets (keyring, file fallback)
+├── tsundoku-relay/         # `tsundoku-relay` binary: stores ciphertext only (SQLite)
+│   └── tests/sync.rs       # End-to-end: relay plus devices in-process
 ├── tsundoku-cli/           # `tsundoku` binary
 │   ├── src/
 │   │   ├── main.rs         # Entry point, CLI handling
 │   │   ├── render.rs       # Prints job events, runs the name review prompt
 │   │   ├── console.rs      # Terminal output utilities
+│   │   ├── sync_cli.rs     # `sync` subcommands, automatic sync around jobs
 │   │   └── agent_cli.rs    # `agent` subcommands
 │   └── tests/              # Integration tests that run the binary
 └── tsundoku-desktop/       # Desktop app (cxx-qt + Kirigami); not a default member
@@ -96,6 +109,7 @@ crates/
     │   ├── main.rs         # Starts Qt and the service
     │   ├── service.rs      # Runtime, library and job queue the UI works with
     │   ├── views.rs        # What the pages show, as plain serializable Rust (tested)
+    │   ├── sync.rs         # Background syncer and the Sync page's actions
     │   └── bridge.rs       # `Backend` QML singleton: invokables return JSON
     ├── qml/                # Pages and dialogs
     └── cpp/                # Small C++ helpers (window snapshot)
@@ -104,6 +118,8 @@ crates/
 The desktop crate needs Qt 6 and Kirigami, so `cargo build`/`cargo test` skip it; use
 `-p tsundoku-desktop`. Keep logic in `views.rs` (or core) where it can be tested without
 Qt, and keep the bridge and QML thin.
+
+Tests must never touch the real keyring: run them with `TSUNDOKU_KEYRING=0`.
 
 Library code never prints: it reports progress through `progress::Reporter` and
 `job::JobEvent`, and each frontend renders them.

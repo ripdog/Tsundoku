@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 tsundoku-store.workspace = true
+tsundoku-sync.workspace = true
 
 anyhow.workspace = true
 async-trait.workspace = true

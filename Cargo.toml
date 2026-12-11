@@ -1,7 +1,13 @@
 [workspace]
 members = ["crates/*"]
 # The desktop app needs Qt; build it explicitly with `-p tsundoku-desktop`.
-default-members = ["crates/tsundoku-core", "crates/tsundoku-store", "crates/tsundoku-cli"]
+default-members = [
+    "crates/tsundoku-core",
+    "crates/tsundoku-store",
+    "crates/tsundoku-sync",
+    "crates/tsundoku-relay",
+    "crates/tsundoku-cli",
+]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +17,7 @@ edition = "2024"
 [workspace.dependencies]
 tsundoku-core = { path = "crates/tsundoku-core" }
 tsundoku-store = { path = "crates/tsundoku-store" }
+tsundoku-sync = { path = "crates/tsundoku-sync" }
 
 anyhow = "1.0.100"
 async-trait = "0.1.89"
@@ -21,6 +28,7 @@ dirs = "6.0.0"
 futures = { version = "0.3.31", features = ["std"] }
 regex = "1.12.2"
 reqwest = { version = "0.13.1", features = ["brotli", "cookies", "form", "gzip", "json", "stream"] }
+rpassword = "7.5.5"
 rusqlite = { version = "0.40.2", features = ["bundled"], default-features = false }
 scraper = "0.25.0"
 serde = { version = "1.0.228", features = ["derive"] }
@@ -33,6 +41,21 @@ url = "2.5.7"
 uuid = { version = "1.29.3", features = ["v4"] }
 which = "8.0.0"
 
+# Sync: post-quantum crypto and transport (see docs/ROADMAP.md, Cryptography)
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+aws-lc-rs = "1.19.0"
+base64 = "0.23.1"
+bytes = "1.12.2"
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+ciborium = "0.2.2"
+keyring = "4.2.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+serde_bytes = "0.11.19"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+tokio-util = { version = "0.7.20", features = ["codec"] }
+zeroize = "1.9.2"
+
 # Desktop app (needs Qt 6 development files)
 cxx = "1.0.206"
 cxx-qt = "0.10.0"
@@ -42,3 +65,10 @@ cxx-qt-lib-extras = "0.10.0"
 
 # Test-only
 wiremock = "0.6.5"
+
+# Recovery passphrases use Argon2id with 256 MiB; unoptimised it takes many seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

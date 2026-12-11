@@ -123,6 +123,13 @@ pub enum OpKind {
         /// Position.
         position: ReadingPosition,
     },
+    /// Sets a shared setting, such as an API model or prompt. Last-writer-wins per key.
+    Setting {
+        /// Dotted key, e.g. `api.model`.
+        key: String,
+        /// The value; `null` clears it.
+        value: serde_json::Value,
+    },
 }
 
 impl OpKind {

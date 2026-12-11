@@ -1,6 +1,6 @@
 # Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
 
-Status: Phases 0–3 done; Phase 4 next. Last revised 2026-12-12.
+Status: Phases 0–4 done; Phase 5 next. Last revised 2026-12-12.
 
 ## Goals
 
@@ -34,8 +34,8 @@ Status: Phases 0–3 done; Phase 4 next. Last revised 2026-12-12.
 crates/
   tsundoku-core     scrapers, translator, name scout, name mapping, job engine; no terminal I/O
   tsundoku-store    SQLite library + migrations; op log; importer for legacy folders
-  tsundoku-sync     hybrid logical clock, op log replication, crypto, relay client, pairing
-  tsundoku-server   relay (axum + SQLite); stores/forwards ciphertext only
+  tsundoku-sync     crypto, wire protocol, relay client, sync engine, pairing, key storage
+  tsundoku-relay    relay (tokio + rustls + SQLite); stores/forwards ciphertext only
   tsundoku-cli      today's CLI, rebuilt on core + store
   tsundoku-desktop  cxx-qt bridge + QML UI
   tsundoku-ffi      UniFFI facade for Android (async -> Kotlin coroutines)
@@ -106,8 +106,9 @@ RSA-3072 as interim classical choices. Symmetric crypto and hashes are not affec
 
 Principles:
 
-- **No security may rest on X25519, Ed25519 or P-256.** These appear nowhere in this design,
-  except as the classical half of the NSA-accepted X25519MLKEM768 TLS group.
+- **No security may rest on X25519, Ed25519 or P-256.** These appear nowhere in this design.
+  (TLS was going to use the NSA-accepted X25519MLKEM768 hybrid; as built it uses pure
+  ML-KEM-1024, so X25519 is gone entirely.)
 - **ML-DSA-87 and ML-KEM-1024 (CNSA 2.0 levels) for all application-level public-key crypto.**
   Where a hybrid is used as a hedge against flaws in young PQ implementations, the classical half
   is P-384, and both halves must verify.
@@ -123,18 +124,19 @@ Principles:
 | Key derivation | HKDF-SHA-512 | Separate subkeys for content, blob ids, recovery and relay auth. |
 | Blob ids | HMAC-SHA-512 truncated to 256 bits (or keyed BLAKE3) | Stops the server testing whether you have known chapters. |
 | Device identity | ML-DSA-87, composite with ECDSA P-384 | Per-device keys, so one device can be revoked. Both signatures must verify. |
-| Relay identity | ML-DSA-87, composite with ECDSA P-384 | The relay's public key is pinned at pairing (it travels in the QR code). |
+| Relay identity | ML-DSA-87, composite with ECDSA P-384 | The relay's public-key fingerprint is pinned at pairing (it travels in the setup or pairing code). |
 | Relay session auth | Mutual challenge-response with those keys, bound to the TLS session via the TLS 1.3 exporter | Authenticity doesn't depend on the TLS certificate or WebPKI, which stay classical. A MITM holding a forged certificate can't relay the handshake. No bearer tokens. |
-| Transport | TLS 1.3 (rustls), key exchange **restricted to X25519MLKEM768** | We control client and server, so there is no fallback to classical-only key exchange. Content is end-to-end encrypted anyway, so a transport break exposes only metadata. |
-| Pairing (in person) | QR code with vault key, relay URL, relay public-key fingerprint | No key exchange at all. |
+| Transport | TLS 1.3 (rustls), key exchange **restricted to ML-KEM-1024** | We control client and server, so there is no fallback to classical or hybrid key exchange. The relay terminates TLS itself with a fresh self-signed P-384 certificate; trust comes from the session auth above, not the certificate. Content is end-to-end encrypted anyway, so a transport break exposes only metadata. |
+| Pairing (in person) | Pairing code (later a QR code) with vault key, relay address, relay fingerprint and a one-time ticket | No key exchange at all. |
 | Pairing (remote, later) | ML-KEM-1024, optionally combined with P-384 ECDH, confirmed with a short code | Only if remote pairing is ever needed. |
 | Recovery | Argon2id(passphrase) wraps the vault key; wrapped copy stored on relay | Symmetric only. Optional. |
-| Secrets at rest | OS keystore (Android Keystore, Secret Service / KWallet, Keychain, DPAPI) | Symmetric key wrapping. |
+| Secrets at rest | OS keystore (Android Keystore, Secret Service / KWallet, Keychain, DPAPI) | On desktop, the `keyring` crate; without a keyring, a 0600 file in the config folder. |
 
 Implementation: `aws-lc-rs` is the primary choice. It is already in `Cargo.lock` as rustls's crypto
 provider, and covers ML-DSA, ML-KEM, ECDSA P-384, SHA-2 and HKDF in one library. Use RustCrypto
 `chacha20poly1305` for XChaCha20-Poly1305 and `argon2` for Argon2id. Confirm `aws-lc-rs` builds for
 Android targets early in Phase 4. If it doesn't, Cryspen's `libcrux` is the fallback for ML-DSA/ML-KEM.
+(Checked: `cargo ndk -t arm64-v8a build -p tsundoku-sync` builds; nothing has run on a device yet.)
 
 Known limitations, accepted for v1:
 
@@ -145,10 +147,16 @@ Known limitations, accepted for v1:
 
 ## Relay server
 
-- Single binary + Docker image; single user, one vault, registry of device public keys.
-- Endpoints: push op batches, pull ops since a per-device cursor, put/get encrypted blobs,
-  websocket nudge when new data arrives, device enrol (authorised by an existing device), recovery blob.
-- Storage: SQLite + blob directory. No plaintext, no keys.
+- Single binary (`tsundoku-relay`); single user, one vault, registry of device public keys.
+  Docker image in Phase 6.
+- As built, not HTTP: one long-lived TLS connection per device carrying length-delimited CBOR
+  frames (requests, responses, and a pushed "head" notice when new ops arrive). Requests: claim
+  the vault, push ops, pull ops after a global position, find missing blobs, put/get blobs,
+  create an invite (a one-time ticket, so only an enrolled device can add one), list/remove
+  devices, set/get the recovery blob.
+- The relay hands out setup codes itself (`tsundoku-relay invite`) for the first device, or for
+  recovery after every device is lost.
+- Storage: one SQLite database, blobs included. No plaintext, no keys.
 
 ## Phases
 
@@ -207,10 +215,30 @@ Known limitations, accepted for v1:
 - Left for later: a paged reader mode; Windows and macOS builds; building the desktop app
   in the release workflow and packaging it (Phase 6).
 
-### Phase 4: Sync
-- Crypto layer (suite-tagged envelopes), op replication, blob transfer, relay server, QR pairing, optional recovery passphrase.
-- Check early that `aws-lc-rs` ML-DSA/ML-KEM builds for Android ABIs; check rustls negotiates only X25519MLKEM768.
-- Test with two desktop profiles on one machine before involving Android.
+### Phase 4: Sync (done)
+- Crypto layer (suite-tagged envelopes), op replication, blob transfer, relay server, pairing, optional recovery passphrase.
+- As built: `crates/tsundoku-sync` (library: crypto, codes, protocol, client, engine, setup,
+  key storage) and `crates/tsundoku-relay` (relay library and binary). Both are default members.
+- A round pulls first, records local settings changes, pushes, then writes merged settings
+  back to `config.toml`. Pulled ops are checked against their envelope (device and sequence)
+  and blobs against their hash before anything is applied.
+- Shared settings: API endpoints, models and keys, prompts, translation and name-scout options,
+  scraping delay, and Pixiv/Novelpia cookies (each the newest matching file; other devices get
+  it in `synced-cookies/`). Paths, worker counts, the text-file mirror and reader preferences stay
+  per device. Settings are `Setting` ops, last writer wins per key.
+- The desktop app keeps a background syncer connected (Settings → Sync page). The CLI syncs
+  before and after each job and import, and `tsundoku sync` runs a round or manages the vault.
+- Tests: in-process relay tests cover pairing, settings adoption, two-way changes, recovery,
+  impostor relays, device removal, background delivery, and a scan of the relay database for
+  plaintext. Checked by hand with two CLI profiles and a relay, and the desktop Sync page.
+- Left for later: QR codes (Phase 5); vault key rotation after removing a device; Docker image.
+
+### Phase 4 decisions that changed the plan
+- TLS key exchange is ML-KEM-1024 only, not X25519MLKEM768.
+- A custom framed protocol over TLS instead of axum + websockets: one connection gives
+  requests, responses and push notices, and the TLS exporter binding stays in one place.
+- The relay stores blobs in SQLite rather than a blob directory (single user; easy backup).
+- The relay terminates TLS itself; no reverse proxy is needed or expected.
 
 ### Phase 5: Android
 - UniFFI facade; Compose UI with the same screens as desktop, adaptive for phone/tablet.

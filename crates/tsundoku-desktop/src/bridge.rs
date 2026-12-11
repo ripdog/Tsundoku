@@ -43,6 +43,21 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "importFinished"]
         fn import_finished(self: Pin<&mut Backend>, result: QString);
+
+        /// Sync status changed.
+        #[qsignal]
+        #[cxx_name = "syncChanged"]
+        fn sync_changed(self: Pin<&mut Backend>);
+
+        /// Sync changed the settings file.
+        #[qsignal]
+        #[cxx_name = "settingsChanged"]
+        fn settings_changed(self: Pin<&mut Backend>);
+
+        /// A sync task finished: `task` names it, `result` is a JSON response.
+        #[qsignal]
+        #[cxx_name = "syncTaskFinished"]
+        fn sync_task_finished(self: Pin<&mut Backend>, task: QString, result: QString);
     }
 
     extern "RustQt" {
@@ -150,6 +165,56 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "importLibrary"]
         fn import_library(self: &Backend, folder: &QString);
+
+        /// Sync status.
+        #[qinvokable]
+        #[cxx_name = "syncStatus"]
+        fn sync_status(self: &Backend) -> QString;
+
+        /// This device's default name.
+        #[qinvokable]
+        #[cxx_name = "defaultDeviceName"]
+        fn default_device_name(self: &Backend) -> QString;
+
+        /// Syncs soon.
+        #[qinvokable]
+        #[cxx_name = "syncNow"]
+        fn sync_now(self: &Backend);
+
+        /// Starts joining a vault (task `join`).
+        #[qinvokable]
+        #[cxx_name = "syncJoin"]
+        fn sync_join(self: &Backend, code: &QString, name: &QString);
+
+        /// Finishes joining with the recovery passphrase (task `join`).
+        #[qinvokable]
+        #[cxx_name = "syncRecover"]
+        fn sync_recover(self: &Backend, passphrase: &QString);
+
+        /// Makes a pairing code for another device (task `pairing`).
+        #[qinvokable]
+        #[cxx_name = "syncPairingCode"]
+        fn sync_pairing_code(self: &Backend);
+
+        /// Lists the vault's devices (task `devices`).
+        #[qinvokable]
+        #[cxx_name = "syncDevices"]
+        fn sync_devices(self: &Backend);
+
+        /// Removes a device (task `remove`).
+        #[qinvokable]
+        #[cxx_name = "syncRemoveDevice"]
+        fn sync_remove_device(self: &Backend, fingerprint: &QString);
+
+        /// Sets the recovery passphrase (task `recovery`).
+        #[qinvokable]
+        #[cxx_name = "syncSetRecovery"]
+        fn sync_set_recovery(self: &Backend, passphrase: &QString);
+
+        /// Stops syncing and forgets this device's sync keys.
+        #[qinvokable]
+        #[cxx_name = "syncLeave"]
+        fn sync_leave(self: Pin<&mut Backend>) -> QString;
     }
 
     unsafe extern "RustQt" {
@@ -193,6 +258,26 @@ pub fn notify_queue(_event: QueueEvent) {
     if !queued {
         QUEUE_PENDING.store(false, Ordering::Release);
     }
+}
+
+/// Tells QML about sync: status changes, and changes arriving from other devices.
+pub fn notify_sync(event: tsundoku_sync::SyncEvent) {
+    let Some(thread) = QT_THREAD.get() else {
+        return;
+    };
+    let _ = thread.queue(move |mut backend| match event {
+        tsundoku_sync::SyncEvent::Status(_) => backend.sync_changed(),
+        tsundoku_sync::SyncEvent::Changed(report) => {
+            if report.settings_changed {
+                backend.as_mut().settings_changed();
+            }
+            if report.applied > 0 {
+                backend.as_mut().library_changed();
+            }
+            backend.sync_changed();
+        }
+        _ => {}
+    });
 }
 
 /// State behind the `Backend` QML singleton.
@@ -457,6 +542,9 @@ impl qobject::Backend {
             if library_moved {
                 notes.push("Restart Tsundoku to use the new library location.".to_string());
             }
+            if let Ok(service) = running() {
+                service.sync().sync_now();
+            }
             Ok(notes)
         })())
     }
@@ -512,6 +600,84 @@ impl qobject::Backend {
                 .map_err(anyhow::Error::from);
             finish(respond(result));
         });
+    }
+
+    /// Runs `work` on the app's runtime and reports it as `syncTaskFinished(task, …)`.
+    fn sync_task<T, F>(&self, task: &'static str, work: impl FnOnce(&'static service::Service) -> F)
+    where
+        F: std::future::Future<Output = Result<T>> + Send + 'static,
+        T: Serialize + Send + 'static,
+    {
+        let thread = self.qt_thread();
+        let finish = move |result: QString| {
+            let _ = thread.queue(move |backend| {
+                backend.sync_task_finished(QString::from(task), result);
+            });
+        };
+        let service = match running() {
+            Ok(service) => service,
+            Err(error) => return finish(respond::<()>(Err(error))),
+        };
+        let future = work(service);
+        service.spawn(async move {
+            finish(respond(future.await));
+        });
+    }
+
+    fn sync_status(&self) -> QString {
+        respond(running().map(|service| service.sync().status()))
+    }
+
+    fn default_device_name(&self) -> QString {
+        QString::from(tsundoku_sync::setup::default_device_name())
+    }
+
+    fn sync_now(&self) {
+        if let Ok(service) = running() {
+            service.sync().sync_now();
+        }
+    }
+
+    fn sync_join(&self, code: &QString, name: &QString) {
+        let code = zeroize::Zeroizing::new(code.to_string());
+        let name = name.to_string();
+        self.sync_task("join", move |service| service.sync().join(code, name));
+    }
+
+    fn sync_recover(&self, passphrase: &QString) {
+        let passphrase = zeroize::Zeroizing::new(passphrase.to_string());
+        self.sync_task("join", move |service| {
+            service.sync().finish_join(Some(passphrase))
+        });
+    }
+
+    fn sync_pairing_code(&self) {
+        self.sync_task("pairing", |service| service.sync().pairing_code());
+    }
+
+    fn sync_devices(&self) {
+        self.sync_task("devices", |service| service.sync().devices());
+    }
+
+    fn sync_remove_device(&self, fingerprint: &QString) {
+        let fingerprint = fingerprint.to_string();
+        self.sync_task("remove", move |service| async move {
+            service.sync().remove(&fingerprint).await
+        });
+    }
+
+    fn sync_set_recovery(&self, passphrase: &QString) {
+        let passphrase = zeroize::Zeroizing::new(passphrase.to_string());
+        self.sync_task("recovery", move |service| {
+            service.sync().set_recovery(passphrase)
+        });
+    }
+
+    fn sync_leave(self: Pin<&mut Self>) -> QString {
+        let result = running().and_then(|service| service.sync().leave());
+        let response = respond(result);
+        self.sync_changed();
+        response
     }
 
     /// # Safety

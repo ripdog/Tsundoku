@@ -7,20 +7,24 @@ use tsundoku_core::config::Config;
 use tsundoku_core::progress::Reporter;
 use tsundoku_core::queue::{JobQueue, QueueEvent, QueueSetup};
 use tsundoku_store::{Library, SharedLibrary};
+use tsundoku_sync::engine::SyncListener;
+
+use crate::sync::DesktopSync;
 
 /// Everything the QML backend works with.
 pub struct Service {
     runtime: tokio::runtime::Runtime,
     library: SharedLibrary,
     queue: JobQueue,
+    sync: DesktopSync,
 }
 
 static SERVICE: OnceLock<Result<Service, String>> = OnceLock::new();
 
-/// Starts the service. `on_queue` hears about every queue change.
-/// A failure is kept and reported by [`get`], so the UI can show it.
-pub fn start(on_queue: Reporter<QueueEvent>) {
-    SERVICE.get_or_init(|| Service::start(on_queue).map_err(|error| format!("{error:#}")));
+/// Starts the service. `on_queue` hears about every queue change and `on_sync`
+/// about sync. A failure is kept and reported by [`get`], so the UI can show it.
+pub fn start(on_queue: Reporter<QueueEvent>, on_sync: SyncListener) {
+    SERVICE.get_or_init(|| Service::start(on_queue, on_sync).map_err(|error| format!("{error:#}")));
 }
 
 /// The running service, or why it could not start.
@@ -33,7 +37,7 @@ pub fn get() -> Result<&'static Service, String> {
 }
 
 impl Service {
-    fn start(on_queue: Reporter<QueueEvent>) -> Result<Self> {
+    fn start(on_queue: Reporter<QueueEvent>, on_sync: SyncListener) -> Result<Self> {
         let config = Config::load().context("Failed to load the configuration")?;
         let library_path = config.library_path()?;
         let library = Library::open(&library_path)
@@ -45,14 +49,17 @@ impl Service {
             .context("Failed to start the async runtime")?;
         // The queue belongs to this device, so it lives beside the library.
         let queue_path = library_path.with_file_name("queue.json");
-        let queue = {
+        let (queue, sync) = {
             let _runtime = runtime.enter();
-            JobQueue::open(QueueSetup::new(Some(queue_path), library.clone(), on_queue))?
+            let queue =
+                JobQueue::open(QueueSetup::new(Some(queue_path), library.clone(), on_queue))?;
+            (queue, DesktopSync::start(library.clone(), on_sync))
         };
         Ok(Self {
             runtime,
             library,
             queue,
+            sync,
         })
     }
 
@@ -65,6 +72,11 @@ impl Service {
     /// The shared library, for async work.
     pub fn shared_library(&self) -> SharedLibrary {
         self.library.clone()
+    }
+
+    /// Sync.
+    pub fn sync(&self) -> &DesktopSync {
+        &self.sync
     }
 
     /// The job queue.

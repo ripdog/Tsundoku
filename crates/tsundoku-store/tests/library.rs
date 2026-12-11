@@ -307,3 +307,32 @@ fn reopening_keeps_device_and_continues_sequence() {
         .collect();
     assert_eq!(seqs, [1, 2]);
 }
+
+#[test]
+fn settings_converge_on_the_latest_write_per_key() {
+    use serde_json::json;
+    let mut a = Library::open_in_memory().unwrap();
+    let mut b = Library::open_in_memory().unwrap();
+
+    a.set_setting("api.model", json!("model-a")).unwrap();
+    a.set_setting("translation.retries", json!(3)).unwrap();
+    sync(&a, &mut b);
+    // B writes after seeing A's values, so B's write wins for that key alone.
+    b.set_setting("api.model", json!("model-b")).unwrap();
+    b.set_setting("cookies.pixiv", serde_json::Value::Null)
+        .unwrap();
+
+    sync(&b, &mut a);
+    sync(&a, &mut b);
+    sync(&b, &mut a);
+
+    let settings = a.settings().unwrap();
+    assert_eq!(settings, b.settings().unwrap());
+    assert_eq!(settings["api.model"], json!("model-b"));
+    assert_eq!(settings["translation.retries"], json!(3));
+    assert_eq!(
+        settings["cookies.pixiv"],
+        serde_json::Value::Null,
+        "a cleared value is kept as null"
+    );
+}

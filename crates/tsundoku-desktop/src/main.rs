@@ -2,6 +2,7 @@
 
 mod bridge;
 mod service;
+mod sync;
 mod views;
 
 use cxx_qt_lib::{QQmlApplicationEngine, QString, QUrl};
@@ -19,7 +20,10 @@ fn main() {
     }
 
     // A failure here is shown by the UI rather than ending the app.
-    service::start(Reporter::new(bridge::notify_queue));
+    service::start(
+        Reporter::new(bridge::notify_queue),
+        std::sync::Arc::new(bridge::notify_sync),
+    );
 
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {

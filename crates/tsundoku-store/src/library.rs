@@ -113,7 +113,8 @@ impl Library {
             .map_err(|e| StoreError::Invalid(format!("blob {hash} is not UTF-8: {e}")))
     }
 
-    fn has_blob(&self, hash: &BlobHash) -> Result<bool, StoreError> {
+    /// Whether a blob is stored.
+    pub fn has_blob(&self, hash: &BlobHash) -> Result<bool, StoreError> {
         Ok(self
             .connection
             .query_row(
@@ -190,15 +191,41 @@ impl Library {
         Ok(true)
     }
 
+    /// The sequence number of this device's newest op (0 if none).
+    pub fn last_local_seq(&self) -> u64 {
+        self.next_seq - 1
+    }
+
+    /// A value kept for sync bookkeeping on this device, such as a cursor. Never synced.
+    pub fn sync_value(&self, name: &str) -> Result<Option<String>, StoreError> {
+        meta(&self.connection, &format!("sync.{name}"))
+    }
+
+    /// Sets a sync bookkeeping value (see [`Library::sync_value`]).
+    pub fn set_sync_value(&mut self, name: &str, value: &str) -> Result<(), StoreError> {
+        set_meta(&self.connection, &format!("sync.{name}"), value)
+    }
+
     /// Ops recorded by `device` with sequence numbers after `after_seq`, in order.
     pub fn ops_since(&self, device: &DeviceId, after_seq: u64) -> Result<Vec<Op>, StoreError> {
+        self.ops_page(device, after_seq, u32::MAX)
+    }
+
+    /// Like [`Library::ops_since`], but at most `limit` ops.
+    pub fn ops_page(
+        &self,
+        device: &DeviceId,
+        after_seq: u64,
+        limit: u32,
+    ) -> Result<Vec<Op>, StoreError> {
         let mut statement = self
             .connection
-            .prepare("SELECT body FROM ops WHERE device = ?1 AND seq > ?2 ORDER BY seq")?;
+            .prepare("SELECT body FROM ops WHERE device = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3")?;
         let bodies = statement
-            .query_map(params![device.as_str(), after_seq as i64], |row| {
-                row.get::<_, String>(0)
-            })?
+            .query_map(
+                params![device.as_str(), after_seq as i64, limit as i64],
+                |row| row.get::<_, String>(0),
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         bodies
             .iter()
@@ -384,6 +411,15 @@ impl Library {
         self.record(OpKind::ScoutCoverage {
             novel: novel.clone(),
             numbers,
+        })?;
+        Ok(())
+    }
+
+    /// Sets a shared setting. `null` clears it.
+    pub fn set_setting(&mut self, key: &str, value: serde_json::Value) -> Result<(), StoreError> {
+        self.record(OpKind::Setting {
+            key: key.to_string(),
+            value,
         })?;
         Ok(())
     }
@@ -683,6 +719,21 @@ impl Library {
         Ok(numbers)
     }
 
+    /// Shared settings, by key. A `null` value means the setting was cleared.
+    pub fn settings(&self) -> Result<BTreeMap<String, serde_json::Value>, StoreError> {
+        let mut statement = self.connection.prepare("SELECT key, value FROM settings")?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut settings = BTreeMap::new();
+        for (key, value) in rows {
+            settings.insert(key, serde_json::from_str(&value)?);
+        }
+        Ok(settings)
+    }
+
     /// The last recorded reading position in a novel.
     pub fn reading_position(
         &self,
@@ -937,6 +988,15 @@ fn apply(transaction: &Transaction<'_>, op: &Op) -> Result<(), StoreError> {
                  SET position = excluded.position, hlc = excluded.hlc
                  WHERE excluded.hlc > reading_positions.hlc",
                 params![novel.db_key(), serde_json::to_string(position)?, hlc],
+            )?;
+        }
+        OpKind::Setting { key, value } => {
+            transaction.execute(
+                "INSERT INTO settings (key, value, hlc) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (key) DO UPDATE
+                 SET value = excluded.value, hlc = excluded.hlc
+                 WHERE excluded.hlc > settings.hlc",
+                params![key, serde_json::to_string(value)?, hlc],
             )?;
         }
     }

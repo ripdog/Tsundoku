@@ -59,6 +59,15 @@ Kirigami.ScrollablePage {
 
     Component.onCompleted: reload()
 
+    Connections {
+        target: Backend
+        // Another device changed shared settings; show them unless mid-edit.
+        function onSettingsChanged() {
+            if (!page.dirty)
+                page.reload()
+        }
+    }
+
     ColumnLayout {
         spacing: Kirigami.Units.largeSpacing
 
