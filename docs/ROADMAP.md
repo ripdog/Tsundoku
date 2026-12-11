@@ -1,0 +1,201 @@
+# Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
+
+Status: plan agreed, not started. Last revised 2026-12-12.
+
+## Goals
+
+- A desktop app (Qt Quick / QML) for comfortable reading of translated novels, plus full
+  control of translation jobs: start, monitor, pause, resume, configure, review names.
+- An Android app (phone + tablet) with the same functions.
+- All novels, translations, reading progress, name mappings, config and secrets synchronised
+  between devices, end-to-end encrypted so only the user's devices can read them.
+- Post-quantum safe cryptography throughout.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Who runs jobs | Every device runs its own jobs independently. Results sync; jobs themselves do not. |
+| Sync transport | Self-hosted relay server that only ever sees ciphertext. Single user, one vault. |
+| Desktop UI | Qt Quick/QML via cxx-qt. |
+| Android UI | Native Kotlin + Jetpack Compose, calling the Rust core through UniFFI. |
+| Secrets | API keys and site cookies always sync (encrypted like everything else). |
+| Original text | Always kept and viewable; reader can flip between translation and source at the same position. |
+| Re-translation | Supported. All translations of a chapter are kept; newest shown by default, switchable in the reader. |
+| CLI | Remains a first-class client that reads and writes the same store (and can sync). |
+| Export (EPUB etc.) | Not planned. A one-time importer for the existing folder output is planned. |
+| Cryptography | Post-quantum per the NSA's Dec 2026 advisory: ML-DSA-87 / ML-KEM-1024; no reliance on X25519, Ed25519 or P-256. |
+| Rust edition | Stays `2024`. |
+
+## Target architecture
+
+```
+crates/
+  tsundoku-core     scrapers, translator, name scout, name mapping, job engine; no terminal I/O
+  tsundoku-store    SQLite library + migrations; op log; importer for legacy folders
+  tsundoku-sync     hybrid logical clock, op log replication, crypto, relay client, pairing
+  tsundoku-server   relay (axum + SQLite); stores/forwards ciphertext only
+  tsundoku-cli      today's CLI, rebuilt on core + store
+  tsundoku-desktop  cxx-qt bridge + QML UI
+  tsundoku-ffi      UniFFI facade for Android (async -> Kotlin coroutines)
+android/            Gradle project, Jetpack Compose
+```
+
+### Job engine (tsundoku-core)
+
+- Replaces the orchestration currently in `src/main.rs` (`process_chapters`, `translate_chapters`,
+  `run_name_scout`, `manual_name_review`) and removes `Console` from `translator.rs`/`name_scout.rs`.
+- State machine: `Queued -> Scouting -> AwaitingNameReview -> Translating <-> Paused -> Done | Failed`.
+- Emits typed progress events over a channel; CLI, QML and Kotlin each render them.
+- Name review is a job state that UIs present as an editor screen (no `$EDITOR`/stdin in the core).
+- Pause/resume at chapter granularity; job state persisted in the local store (device-local, not synced).
+- Before translating, a job skips chapters that already have a synced translation for the requested
+  model, unless re-translation was explicitly requested.
+- A job snapshots the name map at start; merges arriving mid-job apply to the next job.
+- Re-translation job type: same novel, new model/prompt, produces new translation revisions.
+
+## Source/translation alignment (for language flipping)
+
+Today the translator chunks by lines and joins outputs with `\n\n`, so paragraph structure is not
+guaranteed to survive. To make "flip to the original at the same spot" work:
+
+1. **Source is stored as an ordered list of paragraphs** with stable indices per chapter revision.
+2. **Chunk alignment is always recorded.** Each translation stores which source paragraph range each
+   chunk covered. This is guaranteed to be correct because we choose chunk boundaries.
+3. **Paragraph alignment is attempted within chunks.** Source paragraphs are sent with lightweight
+   markers, and the output is validated for a matching marker count. On success, paragraphs map 1:1.
+   On failure (after the existing retry budget), fall back to chunk-level alignment for that chunk.
+4. **Reading position is language-independent**: `(chapter, translation_rev, paragraph_index,
+   fraction_within_paragraph)`. Flipping languages or devices resolves to the same paragraph (or the
+   same chunk + proportional offset under fallback), independent of font size or screen width.
+5. Reader shows a paragraph-level "show original" tap as well as a whole-chapter flip.
+
+The marker format and its interaction with existing prompts need prototyping in Phase 2; models vary
+in how reliably they preserve markers.
+
+## Data model and merge rules
+
+Every local change is written to an append-only op log from Phase 2 onward, so the store is
+sync-ready before sync exists. Ordering uses a hybrid logical clock (HLC) per device.
+
+| Data | Identity | Merge rule |
+|---|---|---|
+| Novel | Deterministic from site + source id | Metadata fields LWW by HLC |
+| Source chapter | Novel + chapter key + revision; content-addressed | Immutable; site edits create a new revision |
+| Translation | Chapter revision + translation id | Append-only; tagged with device, model, prompt hash, time |
+| Alignment | Per translation | Immutable, travels with its translation |
+| Preferred translation | Per chapter (optionally per novel) | LWW |
+| Name mapping votes | Novel + name + device | Per-device counters, merge = sum |
+| Name overrides | Novel + name | LWW |
+| Reading progress | Novel | LWW (position as defined above) |
+| Synced config | Key | LWW per key |
+| Device-local config | - | Never synced (paths, worker counts, cookie file locations) |
+| Secrets | Key | LWW per key; at rest in the OS keystore where available |
+| Jobs | - | Device-local, not synced |
+
+## Cryptography (post-quantum)
+
+Context: the NSA's December 2026 advisory urges an immediate move to post-quantum cryptography,
+following cryptanalysis results disclosed by AI companies. CNSA 2.0 allows only ML-KEM and ML-DSA
+as general-purpose public-key algorithms. The advisory's list of algorithms to inventory includes
+EdDSA and elliptic curves other than P-384/P-521. Practitioners (e.g. Filippo Valsorda,
+words.filippo.io/nsa-advisory, 2026-12-02) read this as X25519, Ed25519 and P-256 being weakened
+by a classical attack. The NSA still accepts X25519MLKEM768 hybrid TLS key exchange, and P-384 or
+RSA-3072 as interim classical choices. Symmetric crypto and hashes are not affected.
+
+Principles:
+
+- **No security may rest on X25519, Ed25519 or P-256.** These appear nowhere in this design,
+  except as the classical half of the NSA-accepted X25519MLKEM768 TLS group.
+- **ML-DSA-87 and ML-KEM-1024 (CNSA 2.0 levels) for all application-level public-key crypto.**
+  Where a hybrid is used as a hedge against flaws in young PQ implementations, the classical half
+  is P-384, and both halves must verify.
+- **Keep public-key crypto to a minimum.** All stored and transmitted content is under symmetric
+  keys, so "harvest now, decrypt later" yields nothing.
+- **Crypto agility.** Every envelope, signature and handshake carries a suite id and key id, so
+  algorithms and keys can be rotated without a format break.
+- **Standardised primitives from established libraries only.** Nothing hand-rolled.
+
+| Purpose | Primitive | Notes |
+|---|---|---|
+| Content encryption | XChaCha20-Poly1305, 256-bit vault key | Symmetric, unaffected by the advisory. 192-bit random nonces are safe for many independent writers. AAD binds suite id, key id, device id and sequence number. |
+| Key derivation | HKDF-SHA-512 | Separate subkeys for content, blob ids, recovery and relay auth. |
+| Blob ids | HMAC-SHA-512 truncated to 256 bits (or keyed BLAKE3) | Stops the server testing whether you have known chapters. |
+| Device identity | ML-DSA-87, composite with ECDSA P-384 | Per-device keys, so one device can be revoked. Both signatures must verify. |
+| Relay identity | ML-DSA-87, composite with ECDSA P-384 | The relay's public key is pinned at pairing (it travels in the QR code). |
+| Relay session auth | Mutual challenge-response with those keys, bound to the TLS session via the TLS 1.3 exporter | Authenticity doesn't depend on the TLS certificate or WebPKI, which stay classical. A MITM holding a forged certificate can't relay the handshake. No bearer tokens. |
+| Transport | TLS 1.3 (rustls), key exchange **restricted to X25519MLKEM768** | We control client and server, so there is no fallback to classical-only key exchange. Content is end-to-end encrypted anyway, so a transport break exposes only metadata. |
+| Pairing (in person) | QR code with vault key, relay URL, relay public-key fingerprint | No key exchange at all. |
+| Pairing (remote, later) | ML-KEM-1024, optionally combined with P-384 ECDH, confirmed with a short code | Only if remote pairing is ever needed. |
+| Recovery | Argon2id(passphrase) wraps the vault key; wrapped copy stored on relay | Symmetric only. Optional. |
+| Secrets at rest | OS keystore (Android Keystore, Secret Service / KWallet, Keychain, DPAPI) | Symmetric key wrapping. |
+
+Implementation: `aws-lc-rs` is the primary choice. It is already in `Cargo.lock` as rustls's crypto
+provider, and covers ML-DSA, ML-KEM, ECDSA P-384, SHA-2 and HKDF in one library. Use RustCrypto
+`chacha20poly1305` for XChaCha20-Poly1305 and `argon2` for Argon2id. Confirm `aws-lc-rs` builds for
+Android targets early in Phase 4. If it doesn't, Cryspen's `libcrux` is the fallback for ML-DSA/ML-KEM.
+
+Known limitations, accepted for v1:
+
+- The relay sees sizes, counts, timing and device count.
+- Device revocation requires vault key rotation and re-encryption. The format supports key ids from
+  day one, but the rotation tooling is deferred past v1.
+- Any paired device can write ops on behalf of the vault (single user, so per-op signatures are omitted).
+
+## Relay server
+
+- Single binary + Docker image; single user, one vault, registry of device public keys.
+- Endpoints: push op batches, pull ops since a per-device cursor, put/get encrypted blobs,
+  websocket nudge when new data arrives, device enrol (authorised by an existing device), recovery blob.
+- Storage: SQLite + blob directory. No plaintext, no keys.
+
+## Phases
+
+### Phase 0: Housekeeping
+- Commit the current uncommitted work (agent CLI, work queue, Novelpia scraper).
+- Convert to a Cargo workspace with no behaviour change; CI/release builds still produce the CLI.
+
+### Phase 1: Core extraction
+- Remove `Console` from library code; progress via events.
+- Move orchestration from `main.rs` into the job engine with pause/resume/cancel and the name-review state.
+- CLI becomes a thin consumer that renders events.
+- Engine tests with `wiremock` for scrapers and the LLM API.
+
+### Phase 2: Store
+- SQLite schema per the data model, migrations, HLC, op log.
+- Paragraph-structured source storage; translation alignment (prototype marker format here).
+- Importer for existing output folders and name-mapping JSON.
+- CLI reads/writes the store; re-translation supported.
+
+### Phase 3: Desktop app (cxx-qt + QML)
+- Library view; reader (themes, fonts, line spacing, paged/scroll, glossary, translation picker,
+  paragraph "show original", whole-chapter language flip with position preserved).
+- Job manager (start/monitor/pause/resume/cancel), name-review editor, settings.
+
+### Phase 4: Sync
+- Crypto layer (suite-tagged envelopes), op replication, blob transfer, relay server, QR pairing, optional recovery passphrase.
+- Check early that `aws-lc-rs` ML-DSA/ML-KEM builds for Android ABIs; check rustls negotiates only X25519MLKEM768.
+- Test with two desktop profiles on one machine before involving Android.
+
+### Phase 5: Android
+- UniFFI facade; Compose UI with the same screens as desktop, adaptive for phone/tablet.
+- Jobs run in a foreground service with notifications.
+- WebView login to capture Pixiv/Novelpia cookies (replacing cookie files on disk).
+- QR scan pairing; keystore-backed secret storage.
+- All networking via rustls (no OpenSSL on Android).
+
+### Phase 6: Packaging
+- Desktop: AUR, Flatpak. Server: Docker image. Android: APK (possibly F-Droid).
+
+## Risks
+
+- **Duplicate spend**: independent devices can translate the same chapter at the same time; the
+  pre-job skip check only covers translations already synced.
+- **Marker preservation**: some models may drop or merge paragraph markers; fallback alignment
+  keeps flipping usable but less precise.
+- **cxx-qt** is less widely used than mainstream Qt bindings; Qt LGPL is satisfied by dynamic linking.
+- **Mobile scraping**: rate limits, mobile IPs, and Android killing background work.
+- **PQ crate maturity**: ML-DSA/ML-KEM Rust implementations are young; P-384 composites limit
+  the impact of an implementation flaw.
+- **Evolving cryptanalysis**: details of the advisory's attack are not public yet. Suite ids and key
+  ids keep algorithms swappable; revisit when details are published.
