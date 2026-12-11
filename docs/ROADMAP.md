@@ -1,6 +1,6 @@
 # Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
 
-Status: plan agreed, not started. Last revised 2026-12-12.
+Status: Phases 0 and 1 done; Phase 2 next. Last revised 2026-12-12.
 
 ## Goals
 
@@ -151,15 +151,17 @@ Known limitations, accepted for v1:
 
 ## Phases
 
-### Phase 0: Housekeeping
+### Phase 0: Housekeeping (done)
 - Commit the current uncommitted work (agent CLI, work queue, Novelpia scraper).
 - Convert to a Cargo workspace with no behaviour change; CI/release builds still produce the CLI.
 
-### Phase 1: Core extraction
+### Phase 1: Core extraction (done)
 - Remove `Console` from library code; progress via events.
 - Move orchestration from `main.rs` into the job engine with pause/resume/cancel and the name-review state.
 - CLI becomes a thin consumer that renders events.
 - Engine tests with `wiremock` for scrapers and the LLM API.
+- Left for later: Pixiv's `--debug` diagnostics still `eprintln!` from core; move them to
+  `tracing` when the desktop app needs a log view.
 
 ### Phase 2: Store
 - SQLite schema per the data model, migrations, HLC, op log.

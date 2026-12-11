@@ -39,7 +39,7 @@ impl Style {
 const RESET: &str = "\x1b[0m";
 
 /// Console output handler with color support detection.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Console {
     colors_enabled: bool,
 }
@@ -63,6 +63,7 @@ impl Console {
     }
 
     /// Creates a Console with colors explicitly enabled or disabled.
+    #[cfg(test)]
     pub fn with_colors(enabled: bool) -> Self {
         Self {
             colors_enabled: enabled,
@@ -134,54 +135,6 @@ impl Console {
     pub fn muted(&self, text: &str) -> String {
         self.style(text, &[Style::Gray, Style::Dim])
     }
-
-    /// Prints a progress message with cyan `[..]` label and flushes.
-    pub fn progress(&self, message: &str) {
-        print!("{} {}", self.label("..", Style::Cyan), message);
-        let _ = io::stdout().flush();
-    }
-
-    /// Clears the current line (for progress updates).
-    pub fn clear_line(&self) {
-        if self.colors_enabled {
-            print!("\r\x1b[2K");
-            let _ = io::stdout().flush();
-        }
-    }
-
-    /// Prints a progress update on the same line.
-    pub fn progress_update(&self, message: &str) {
-        self.clear_line();
-        print!("{} {}", self.label("..", Style::Cyan), message);
-        let _ = io::stdout().flush();
-    }
-
-    /// Formats a count with styling (e.g., for character counts).
-    pub fn count(&self, n: usize) -> String {
-        self.style(&n.to_string(), &[Style::Green, Style::Bold])
-    }
-
-    /// Formats a speed value with styling.
-    pub fn speed(&self, chars_per_sec: f64) -> String {
-        self.style(
-            &format!("{:.0}/sec", chars_per_sec),
-            &[Style::Yellow, Style::Bold],
-        )
-    }
-
-    /// Formats chapter/chunk info with styling.
-    pub fn chunk_info(&self, chapter: u32, chunk: u32, total_chunks: u32) -> String {
-        self.style(
-            &format!("[Chapter {}, Chunk {}/{}]", chapter, chunk, total_chunks),
-            &[Style::Cyan, Style::Bold],
-        )
-    }
-}
-
-/// Global console instance for convenience.
-/// Using a function instead of lazy_static for simplicity.
-pub fn console() -> Console {
-    Console::new()
 }
 
 #[cfg(test)]

@@ -134,6 +134,13 @@ impl ScraperRegistry {
         Self { scrapers }
     }
 
+    /// Creates a registry from the given scrapers, checked in order.
+    ///
+    /// Useful for adding scrapers for other sites, or substituting test doubles.
+    pub fn with_scrapers(scrapers: Vec<Box<dyn Scraper>>) -> Self {
+        Self { scrapers }
+    }
+
     /// Finds a scraper that can handle the given URL.
     pub fn find_for_url(&self, url: &str) -> Option<&dyn Scraper> {
         self.scrapers

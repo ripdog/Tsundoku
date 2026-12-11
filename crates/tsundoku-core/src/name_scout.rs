@@ -1,19 +1,18 @@
-//! Name Scout - Extract character names from Japanese text using LLM.
+//! Name Scout - Extract character names from source text using an LLM.
 //!
 //! Uses a secondary LLM pass to identify character names in Japanese text
 //! and extract them with English translations.
 
 use crate::config::{ApiConfig, NameScoutConfig};
-use crate::console::Console;
 use crate::error::TranslationError;
 use crate::name_mapping::{NameEntry, NamePart};
+use crate::progress::Reporter;
 use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::UnboundedSender;
 
 /// Regex to extract JSON from markdown code fences.
 static CODE_FENCE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -155,8 +154,6 @@ pub struct NameScout {
     scout_config: NameScoutConfig,
     /// System prompt for name extraction.
     prompt: String,
-    /// Console for output.
-    console: Console,
 }
 
 /// Progress information for a name scout worker.
@@ -166,8 +163,8 @@ pub struct ScoutProgressInfo {
     pub chapter: u32,
     /// Worker slot currently scouting this chapter.
     pub worker: usize,
-    /// Optional channel for centralized progress reporting.
-    pub reporter: Option<UnboundedSender<NameScoutEvent>>,
+    /// Receiver of progress events and notices.
+    pub reporter: Reporter<NameScoutEvent>,
 }
 
 /// Current state of a name scout worker.
@@ -202,6 +199,21 @@ pub struct NameScoutProgress {
     pub status: NameScoutStatus,
 }
 
+impl NameScoutProgress {
+    /// Progress update marking a worker as idle (chapter 0).
+    pub fn idle(worker: usize) -> Self {
+        Self {
+            worker,
+            chapter: 0,
+            chunk: 0,
+            total_chunks: 0,
+            chars: 0,
+            elapsed_secs: 0.0,
+            status: NameScoutStatus::Scouting,
+        }
+    }
+}
+
 /// Permanent name scout message to print above the live statusline.
 #[derive(Debug, Clone)]
 pub struct NameScoutNotice {
@@ -232,7 +244,6 @@ impl NameScout {
             api_config,
             scout_config,
             prompt,
-            console: Console::new(),
         }
     }
 
@@ -247,7 +258,7 @@ impl NameScout {
     pub async fn collect_names_with_progress(
         &self,
         text: &str,
-        progress_info: Option<ScoutProgressInfo>,
+        progress_info: Option<&ScoutProgressInfo>,
     ) -> Result<Vec<Vec<NameEntry>>, TranslationError> {
         let chunks = self.split_into_chunks(text);
         let total_chunks = chunks.len();
@@ -262,17 +273,8 @@ impl NameScout {
                 chunk.len(),
                 chunk_started,
                 NameScoutStatus::Scouting,
-                progress_info.as_ref(),
+                progress_info,
             );
-
-            if progress_info.is_none() {
-                self.console.info(&format!(
-                    "Name scout chunk {}/{} ({} chars)",
-                    chunk_num,
-                    total_chunks,
-                    chunk.len()
-                ));
-            }
 
             // Refusal/JSON retry loop for this chunk.
             let mut attempt = 0;
@@ -288,7 +290,7 @@ impl NameScout {
                         chunk.len(),
                         chunk_started,
                         NameScoutStatus::Waiting,
-                        progress_info.as_ref(),
+                        progress_info,
                     );
 
                     match self.call_model(chunk).await {
@@ -301,18 +303,12 @@ impl NameScout {
                                     true,
                                     format!(
                                         "Name scout API failed for chapter {}, chunk {} after {} attempts",
-                                        progress_info.as_ref().map_or(0, |info| info.chapter),
+                                        progress_info.map_or(0, |info| info.chapter),
                                         chunk_num,
                                         self.scout_config.retries
                                     ),
-                                    progress_info.as_ref(),
+                                    progress_info,
                                 );
-                                if progress_info.is_none() {
-                                    self.console.error(&format!(
-                                        "Name scout API failed for chunk {} after {} attempts",
-                                        chunk_num, self.scout_config.retries
-                                    ));
-                                }
                                 return Err(TranslationError::RetriesExhausted {
                                     attempts: self.scout_config.retries,
                                 });
@@ -325,32 +321,22 @@ impl NameScout {
                                 chunk.len(),
                                 chunk_started,
                                 NameScoutStatus::Retrying,
-                                progress_info.as_ref(),
+                                progress_info,
                             );
                             self.report_notice(
                                 chunk_num,
                                 false,
                                 format!(
                                     "API error for chapter {}, chunk {}: {}; retrying in {:?} (attempt {}/{})",
-                                    progress_info.as_ref().map_or(0, |info| info.chapter),
+                                    progress_info.map_or(0, |info| info.chapter),
                                     chunk_num,
                                     format_translation_error(&e),
                                     delay,
                                     api_attempt + 1,
                                     self.scout_config.retries
                                 ),
-                                progress_info.as_ref(),
+                                progress_info,
                             );
-                            if progress_info.is_none() {
-                                self.console.warning(&format!(
-                                    "API error for chunk {}: {}, retrying in {:?} (attempt {}/{})",
-                                    chunk_num,
-                                    e,
-                                    delay,
-                                    api_attempt + 1,
-                                    self.scout_config.retries
-                                ));
-                            }
                             tokio::time::sleep(delay).await;
                             self.report_progress(
                                 chunk_num,
@@ -358,7 +344,7 @@ impl NameScout {
                                 chunk.len(),
                                 chunk_started,
                                 NameScoutStatus::Scouting,
-                                progress_info.as_ref(),
+                                progress_info,
                             );
                         }
                     }
@@ -373,24 +359,18 @@ impl NameScout {
                         chunk.len(),
                         chunk_started,
                         NameScoutStatus::Retrying,
-                        progress_info.as_ref(),
+                        progress_info,
                     );
                     self.report_notice(
                         chunk_num,
                         false,
                         format!(
                             "Model refused chapter {}, chunk {}; retrying",
-                            progress_info.as_ref().map_or(0, |info| info.chapter),
+                            progress_info.map_or(0, |info| info.chapter),
                             chunk_num
                         ),
-                        progress_info.as_ref(),
+                        progress_info,
                     );
-                    if progress_info.is_none() {
-                        self.console.warning(&format!(
-                            "Model refused to process chunk {}, retrying...",
-                            chunk_num
-                        ));
-                    }
                     attempt += 1;
                     tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
                     continue;
@@ -402,20 +382,13 @@ impl NameScout {
                     chunk.len(),
                     chunk_started,
                     NameScoutStatus::Parsing,
-                    progress_info.as_ref(),
+                    progress_info,
                 );
 
                 // Parse the response
                 match self.parse_response(&raw_response) {
                     Ok(entries) => {
                         if !entries.is_empty() {
-                            if progress_info.is_none() {
-                                self.console.success(&format!(
-                                    "Found {} names in chunk {}",
-                                    entries.len(),
-                                    chunk_num
-                                ));
-                            }
                             results.push(entries);
                         }
                         success = true;
@@ -427,26 +400,20 @@ impl NameScout {
                             chunk.len(),
                             chunk_started,
                             NameScoutStatus::Retrying,
-                            progress_info.as_ref(),
+                            progress_info,
                         );
                         self.report_notice(
                             chunk_num,
                             false,
                             format!(
                                 "Failed to parse JSON from chapter {}, chunk {}: {}; response preview: {}; retrying",
-                                progress_info.as_ref().map_or(0, |info| info.chapter),
+                                progress_info.map_or(0, |info| info.chapter),
                                 chunk_num,
                                 e,
                                 preview_text(&raw_response, 1200)
                             ),
-                            progress_info.as_ref(),
+                            progress_info,
                         );
-                        if progress_info.is_none() {
-                            self.console.warning(&format!(
-                                "Failed to parse JSON from chunk {}: {}, retrying...",
-                                chunk_num, e
-                            ));
-                        }
                         attempt += 1;
                         tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
                     }
@@ -459,18 +426,12 @@ impl NameScout {
                     true,
                     format!(
                         "Failed to process chapter {}, chunk {} after {} attempts",
-                        progress_info.as_ref().map_or(0, |info| info.chapter),
+                        progress_info.map_or(0, |info| info.chapter),
                         chunk_num,
                         self.scout_config.json_retries
                     ),
-                    progress_info.as_ref(),
+                    progress_info,
                 );
-                if progress_info.is_none() {
-                    self.console.error(&format!(
-                        "Failed to process chunk {} after {} attempts",
-                        chunk_num, self.scout_config.json_retries
-                    ));
-                }
             }
         }
 
@@ -486,18 +447,17 @@ impl NameScout {
         status: NameScoutStatus,
         progress_info: Option<&ScoutProgressInfo>,
     ) {
-        if let Some(info) = progress_info
-            && let Some(reporter) = info.reporter.as_ref()
-        {
-            let _ = reporter.send(NameScoutEvent::Progress(NameScoutProgress {
-                worker: info.worker,
-                chapter: info.chapter,
-                chunk: chunk as u32,
-                total_chunks: total_chunks as u32,
-                chars,
-                elapsed_secs: started.elapsed().as_secs_f64(),
-                status,
-            }));
+        if let Some(info) = progress_info {
+            info.reporter
+                .report(NameScoutEvent::Progress(NameScoutProgress {
+                    worker: info.worker,
+                    chapter: info.chapter,
+                    chunk: chunk as u32,
+                    total_chunks: total_chunks as u32,
+                    chars,
+                    elapsed_secs: started.elapsed().as_secs_f64(),
+                    status,
+                }));
         }
     }
 
@@ -508,15 +468,14 @@ impl NameScout {
         message: String,
         progress_info: Option<&ScoutProgressInfo>,
     ) {
-        if let Some(info) = progress_info
-            && let Some(reporter) = info.reporter.as_ref()
-        {
-            let _ = reporter.send(NameScoutEvent::Notice(NameScoutNotice {
-                chapter: info.chapter,
-                chunk: chunk as u32,
-                message,
-                error,
-            }));
+        if let Some(info) = progress_info {
+            info.reporter
+                .report(NameScoutEvent::Notice(NameScoutNotice {
+                    chapter: info.chapter,
+                    chunk: chunk as u32,
+                    message,
+                    error,
+                }));
         }
     }
 

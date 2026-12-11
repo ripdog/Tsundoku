@@ -1,18 +1,16 @@
 //! Translation system using OpenAI-compatible APIs.
 //!
-//! Provides text translation with streaming progress display,
+//! Provides text translation with streaming progress events,
 //! message history management, and retry logic.
 
 use crate::config::{ApiConfig, TranslationConfig};
-use crate::console::Console;
 use crate::error::TranslationError;
+use crate::progress::Reporter;
 use futures::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::io::{self, Write};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::UnboundedSender;
 
 /// Refusal phrases that indicate the model declined to translate.
 static REFUSAL_PHRASES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
@@ -27,19 +25,23 @@ static REFUSAL_PHRASES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     ]
 });
 
-/// Progress information for display during translation.
+/// Where to report progress for one translation call.
 #[derive(Debug, Clone)]
 pub struct ProgressInfo {
-    /// Current chapter number (1-based).
+    /// Chapter being translated (1-based).
     pub chapter: u32,
-    /// Current chunk number (1-based).
-    pub chunk: u32,
-    /// Total number of chunks.
-    pub total_chunks: u32,
-    /// Optional worker slot currently translating this chapter.
-    pub worker: Option<usize>,
-    /// Optional channel for centralized progress reporting.
-    pub reporter: Option<UnboundedSender<TranslationProgress>>,
+    /// Worker slot translating this chapter.
+    pub worker: usize,
+    /// Receiver of progress events and notices.
+    pub reporter: Reporter<TranslationEvent>,
+}
+
+/// Position of the chunk currently being translated, for progress reports.
+#[derive(Clone, Copy)]
+struct ChunkProgress<'a> {
+    info: &'a ProgressInfo,
+    chunk: u32,
+    total_chunks: u32,
 }
 
 /// Stage currently being reported for a translation worker.
@@ -72,6 +74,43 @@ pub struct TranslationProgress {
     pub elapsed_secs: f64,
     /// Current translation stage.
     pub stage: TranslationStage,
+}
+
+impl TranslationProgress {
+    /// Progress update marking a worker as idle.
+    pub fn idle(worker: usize) -> Self {
+        Self {
+            worker,
+            chapter: 0,
+            chunk: 0,
+            total_chunks: 0,
+            chars: 0,
+            elapsed_secs: 0.0,
+            stage: TranslationStage::Idle,
+        }
+    }
+}
+
+/// A warning or error raised while translating, such as a retry.
+#[derive(Debug, Clone)]
+pub struct TranslationNotice {
+    /// Chapter being translated.
+    pub chapter: u32,
+    /// Chunk being translated (0 for titles).
+    pub chunk: u32,
+    /// Message text.
+    pub message: String,
+    /// True when retries are exhausted, false for retryable warnings.
+    pub error: bool,
+}
+
+/// Event emitted while translating.
+#[derive(Debug, Clone)]
+pub enum TranslationEvent {
+    /// Live progress for a worker.
+    Progress(TranslationProgress),
+    /// Warning or error worth showing permanently.
+    Notice(TranslationNotice),
 }
 
 /// A message in the conversation history.
@@ -129,7 +168,7 @@ struct StreamChunk {
     choices: Vec<Choice>,
 }
 
-/// Translator for converting Japanese text to English.
+/// Translator for converting source-language text to English.
 pub struct Translator {
     /// HTTP client for API requests.
     client: Client,
@@ -141,8 +180,6 @@ pub struct Translator {
     title_prompt: String,
     /// System prompt for content translation.
     content_prompt: String,
-    /// Console for output.
-    console: Console,
 }
 
 impl Translator {
@@ -159,16 +196,15 @@ impl Translator {
             translation_config,
             title_prompt,
             content_prompt,
-            console: Console::new(),
         }
     }
 
     /// Translate text to English.
     ///
     /// # Arguments
-    /// * `text` - The Japanese text to translate.
+    /// * `text` - The source text to translate.
     /// * `is_title` - Whether this is a title (uses different prompt, no chunking).
-    /// * `progress_info` - Optional progress information for display.
+    /// * `progress` - Where to report progress and retry notices, if anywhere.
     ///
     /// # Returns
     /// The translated English text.
@@ -176,7 +212,7 @@ impl Translator {
         &self,
         text: &str,
         is_title: bool,
-        progress_info: Option<ProgressInfo>,
+        progress: Option<&ProgressInfo>,
     ) -> Result<String, TranslationError> {
         // Handle empty text
         if text.trim().is_empty() {
@@ -185,28 +221,19 @@ impl Translator {
 
         if is_title {
             // Title translation: single chunk, no history needed
-            let snippet = if text.chars().count() > 30 {
-                let truncated: String = text.chars().take(30).collect();
-                format!("{}...", truncated)
-            } else {
-                text.to_string()
-            };
-            self.report_title_progress(progress_info.as_ref());
-            if progress_info
-                .as_ref()
-                .and_then(|info| info.reporter.as_ref())
-                .is_none()
-            {
-                self.console
-                    .info(&format!("Translating title 「{}」", snippet));
-            }
+            let position = progress.map(|info| ChunkProgress {
+                info,
+                chunk: 0,
+                total_chunks: 0,
+            });
+            report(position, 0, Duration::ZERO, TranslationStage::Title);
 
             let mut history = vec![Message {
                 role: "system".to_string(),
                 content: self.title_prompt.clone(),
             }];
 
-            self.translate_single_chunk(text, &mut history, progress_info)
+            self.translate_single_chunk(text, &mut history, position)
                 .await
         } else {
             // Content translation: chunk and translate with history
@@ -220,17 +247,15 @@ impl Translator {
 
             for (i, chunk) in chunks.iter().enumerate() {
                 let chunk_num = (i + 1) as u32;
-                let progress = progress_info.as_ref().map(|p| ProgressInfo {
-                    chapter: p.chapter,
+                let position = progress.map(|info| ChunkProgress {
+                    info,
                     chunk: chunk_num,
                     total_chunks,
-                    worker: p.worker,
-                    reporter: p.reporter.clone(),
                 });
 
-                // Show "Preparing..." status before starting chunk (except first)
+                // Report "Preparing" status before starting each chunk after the first
                 if i > 0 {
-                    self.display_preparing(progress.as_ref());
+                    report(position, 0, Duration::ZERO, TranslationStage::Preparing);
                 }
 
                 // Retry loop for this chunk
@@ -239,7 +264,7 @@ impl Translator {
 
                 while attempt < self.translation_config.retries {
                     let translation_result = self
-                        .translate_single_chunk(chunk, &mut history, progress.clone())
+                        .translate_single_chunk(chunk, &mut history, position)
                         .await;
 
                     match translation_result {
@@ -251,30 +276,41 @@ impl Translator {
                         Err(e) => {
                             if matches!(e, TranslationError::Refused(_)) {
                                 history.truncate(1);
-                                self.console.warning(
-                                    "Model refused translation; cleared conversation history before retry.",
+                                notify(
+                                    position,
+                                    false,
+                                    "Model refused translation; cleared conversation history before retry."
+                                        .to_string(),
                                 );
                             }
-                            last_error = Some(e);
                             attempt += 1;
                             if attempt < self.translation_config.retries {
                                 // Exponential backoff
                                 let delay = Duration::from_secs(2u64.pow(attempt));
-                                self.console.warning(&format!(
-                                    "Translation failed, retrying in {:?} (attempt {}/{})",
-                                    delay,
-                                    attempt + 1,
-                                    self.translation_config.retries
-                                ));
+                                notify(
+                                    position,
+                                    false,
+                                    format!(
+                                        "Translation failed ({}), retrying in {:?} (attempt {}/{})",
+                                        e,
+                                        delay,
+                                        attempt + 1,
+                                        self.translation_config.retries
+                                    ),
+                                );
                                 tokio::time::sleep(delay).await;
                             }
+                            last_error = Some(e);
                         }
                     }
                 }
 
                 if let Some(e) = last_error {
-                    self.console
-                        .error(&format!("Translation failed after all retries: {}", e));
+                    notify(
+                        position,
+                        true,
+                        format!("Translation failed after all retries: {}", e),
+                    );
 
                     if matches!(e, TranslationError::Refused(_)) {
                         results.push(format!("[TRANSLATION FAILED]\n{}", chunk));
@@ -285,15 +321,6 @@ impl Translator {
                         attempts: self.translation_config.retries,
                     });
                 }
-            }
-
-            if progress_info
-                .as_ref()
-                .and_then(|info| info.reporter.as_ref())
-                .is_none()
-            {
-                print!("\r\x1b[2K");
-                let _ = io::stdout().flush();
             }
 
             Ok(results.join("\n\n"))
@@ -346,7 +373,7 @@ impl Translator {
         &self,
         chunk: &str,
         history: &mut Vec<Message>,
-        progress_info: Option<ProgressInfo>,
+        position: Option<ChunkProgress<'_>>,
     ) -> Result<String, TranslationError> {
         // Add user message to history for this request
         let mut messages = history.clone();
@@ -428,11 +455,7 @@ impl Translator {
 
                             // Update progress display every second
                             if last_update.elapsed() >= Duration::from_secs(1) {
-                                self.report_progress(
-                                    &full_response,
-                                    start_time.elapsed(),
-                                    progress_info.as_ref(),
-                                );
+                                report_content(position, &full_response, start_time.elapsed());
                                 last_update = Instant::now();
                             }
                         }
@@ -446,12 +469,8 @@ impl Translator {
         }
 
         if !full_response.is_empty() {
-            self.report_progress(&full_response, start_time.elapsed(), progress_info.as_ref());
+            report_content(position, &full_response, start_time.elapsed());
         }
-
-        // Note: Progress line is NOT cleared here to maintain continuity.
-        // The next chunk's "Preparing..." message will replace it, or
-        // the caller will clear it when all chunks are done.
 
         // Validate response
         let trimmed = full_response.trim().to_string();
@@ -499,124 +518,48 @@ impl Translator {
 
         Ok(trimmed)
     }
+}
 
-    fn report_progress(
-        &self,
-        response: &str,
-        elapsed: Duration,
-        progress_info: Option<&ProgressInfo>,
-    ) {
-        if let Some(info) = progress_info
-            && let (Some(worker), Some(reporter)) = (info.worker, info.reporter.as_ref())
-        {
-            let _ = reporter.send(TranslationProgress {
-                worker,
-                chapter: info.chapter,
-                chunk: info.chunk,
-                total_chunks: info.total_chunks,
-                chars: response.chars().count(),
+/// Reports streaming progress for the current chunk.
+fn report_content(position: Option<ChunkProgress<'_>>, response: &str, elapsed: Duration) {
+    let stage = match position {
+        Some(p) if p.total_chunks == 0 => TranslationStage::Title,
+        _ => TranslationStage::Content,
+    };
+    report(position, response.chars().count(), elapsed, stage);
+}
+
+fn report(
+    position: Option<ChunkProgress<'_>>,
+    chars: usize,
+    elapsed: Duration,
+    stage: TranslationStage,
+) {
+    if let Some(p) = position {
+        p.info
+            .reporter
+            .report(TranslationEvent::Progress(TranslationProgress {
+                worker: p.info.worker,
+                chapter: p.info.chapter,
+                chunk: p.chunk,
+                total_chunks: p.total_chunks,
+                chars,
                 elapsed_secs: elapsed.as_secs_f64(),
-                stage: if info.total_chunks == 0 {
-                    TranslationStage::Title
-                } else {
-                    TranslationStage::Content
-                },
-            });
-            return;
-        }
-
-        self.display_progress(response, elapsed, progress_info);
+                stage,
+            }));
     }
+}
 
-    fn report_title_progress(&self, progress_info: Option<&ProgressInfo>) {
-        if let Some(info) = progress_info
-            && let (Some(worker), Some(reporter)) = (info.worker, info.reporter.as_ref())
-        {
-            let _ = reporter.send(TranslationProgress {
-                worker,
-                chapter: info.chapter,
-                chunk: 0,
-                total_chunks: 0,
-                chars: 0,
-                elapsed_secs: 0.0,
-                stage: TranslationStage::Title,
-            });
-        }
-    }
-
-    /// Display progress during streaming.
-    fn display_progress(
-        &self,
-        response: &str,
-        elapsed: Duration,
-        progress_info: Option<&ProgressInfo>,
-    ) {
-        let char_count = response.chars().count();
-        let speed = if elapsed.as_secs_f64() > 0.0 {
-            (char_count as f64 / elapsed.as_secs_f64()) as u32
-        } else {
-            0
-        };
-
-        let preview: String = response
-            .chars()
-            .rev()
-            .take(50)
-            .collect::<String>()
-            .chars()
-            .rev()
-            .map(|c| if c == '\n' { ' ' } else { c })
-            .collect();
-
-        let progress_prefix = if let Some(info) = progress_info {
-            format!(
-                "\x1b[1;36m[Chapter {}, Chunk {}/{}]\x1b[0m ",
-                info.chapter, info.chunk, info.total_chunks
-            )
-        } else {
-            String::new()
-        };
-
-        print!(
-            "\r\x1b[2K{}Progress: \x1b[1;32m{}\x1b[0m chars at \x1b[1;33m{}/sec\x1b[0m. \x1b[90m{}...\x1b[0m",
-            progress_prefix, char_count, speed, preview
-        );
-        let _ = io::stdout().flush();
-    }
-
-    /// Display "Preparing..." status between chunks.
-    fn display_preparing(&self, progress_info: Option<&ProgressInfo>) {
-        if let Some(info) = progress_info
-            && let (Some(worker), Some(reporter)) = (info.worker, info.reporter.as_ref())
-        {
-            let _ = reporter.send(TranslationProgress {
-                worker,
-                chapter: info.chapter,
-                chunk: info.chunk,
-                total_chunks: info.total_chunks,
-                chars: 0,
-                elapsed_secs: 0.0,
-                stage: TranslationStage::Preparing,
-            });
-            return;
-        }
-
-        let progress_prefix = if let Some(info) = progress_info {
-            format!(
-                "\x1b[1;36m[Chapter {}, Chunk {}/{}]\x1b[0m ",
-                info.chapter, info.chunk, info.total_chunks
-            )
-        } else {
-            String::new()
-        };
-
-        print!(
-            "\r\x1b[2K{}Progress: \x1b[1;33mPreparing to translate chunk {}/{}\x1b[0m",
-            progress_prefix,
-            progress_info.map(|p| p.chunk).unwrap_or(1),
-            progress_info.map(|p| p.total_chunks).unwrap_or(1)
-        );
-        let _ = io::stdout().flush();
+fn notify(position: Option<ChunkProgress<'_>>, error: bool, message: String) {
+    if let Some(p) = position {
+        p.info
+            .reporter
+            .report(TranslationEvent::Notice(TranslationNotice {
+                chapter: p.info.chapter,
+                chunk: p.chunk,
+                message,
+                error,
+            }));
     }
 }
 
@@ -628,7 +571,7 @@ pub async fn translate_text(
     translation_config: &TranslationConfig,
     title_prompt: &str,
     content_prompt: &str,
-    progress_info: Option<ProgressInfo>,
+    progress: Option<&ProgressInfo>,
 ) -> Result<String, TranslationError> {
     let translator = Translator::new(
         api_config.clone(),
@@ -636,7 +579,7 @@ pub async fn translate_text(
         title_prompt.to_string(),
         content_prompt.to_string(),
     );
-    translator.translate(text, is_title, progress_info).await
+    translator.translate(text, is_title, progress).await
 }
 
 #[cfg(test)]
@@ -723,18 +666,41 @@ mod tests {
     }
 
     #[test]
-    fn test_progress_info() {
+    fn test_progress_reports_through_reporter() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let info = ProgressInfo {
             chapter: 1,
+            worker: 2,
+            reporter: tx.into(),
+        };
+        let position = ChunkProgress {
+            info: &info,
             chunk: 2,
             total_chunks: 5,
-            worker: None,
-            reporter: None,
         };
 
-        assert_eq!(info.chapter, 1);
-        assert_eq!(info.chunk, 2);
-        assert_eq!(info.total_chunks, 5);
+        report_content(Some(position), "abc", Duration::from_secs(1));
+        notify(Some(position), true, "failed".to_string());
+
+        let Ok(TranslationEvent::Progress(progress)) = rx.try_recv() else {
+            panic!("expected progress event");
+        };
+        assert_eq!(
+            (
+                progress.worker,
+                progress.chapter,
+                progress.chunk,
+                progress.total_chunks
+            ),
+            (2, 1, 2, 5)
+        );
+        assert_eq!(progress.chars, 3);
+        assert_eq!(progress.stage, TranslationStage::Content);
+        let Ok(TranslationEvent::Notice(notice)) = rx.try_recv() else {
+            panic!("expected notice event");
+        };
+        assert!(notice.error);
+        assert_eq!(notice.chunk, 2);
     }
 
     #[test]

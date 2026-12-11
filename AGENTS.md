@@ -67,8 +67,10 @@ crates/
 │   └── src/
 │       ├── lib.rs          # Library root, re-exports
 │       ├── config.rs       # Configuration types and loading
-│       ├── console.rs      # Terminal output utilities (to be removed from core; see docs/ROADMAP.md)
 │       ├── error.rs        # Error types
+│       ├── job.rs          # Job engine: spawn, JobHandle (pause/resume/cancel), JobEvent
+│       ├── job/            # Pipeline runner, events, pause gate, output naming
+│       ├── progress.rs     # Reporter callback for progress events
 │       ├── translator.rs   # Translation logic
 │       ├── name_mapping.rs # Name extraction and mapping
 │       ├── name_scout.rs   # LLM name extraction
@@ -82,9 +84,14 @@ crates/
 └── tsundoku-cli/           # `tsundoku` binary
     ├── src/
     │   ├── main.rs         # Entry point, CLI handling
+    │   ├── render.rs       # Prints job events, runs the name review prompt
+    │   ├── console.rs      # Terminal output utilities
     │   └── agent_cli.rs    # `agent` subcommands
     └── tests/              # Integration tests that run the binary
 ```
+
+Library code never prints: it reports progress through `progress::Reporter` and
+`job::JobEvent`, and each frontend renders them.
 
 New dependencies go in `[workspace.dependencies]` in the root `Cargo.toml`, and crates
 opt in with `name.workspace = true`.
