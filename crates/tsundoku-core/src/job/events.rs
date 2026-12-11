@@ -5,7 +5,8 @@ use crate::translator::TranslationEvent;
 use std::path::PathBuf;
 
 /// Major stage of a job.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum JobPhase {
     /// Resolving the scraper, novel info and chapter list.

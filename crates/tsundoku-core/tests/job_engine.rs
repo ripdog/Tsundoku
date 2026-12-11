@@ -721,3 +721,196 @@ async fn imported_novel_continues_without_redoing_work() {
     assert_eq!(novel.title.as_deref(), Some("偽の小説"));
     assert_eq!(novel.translated_title.as_deref(), Some("Translated"));
 }
+
+// ----- Job queue -----
+
+use tsundoku_core::progress::Reporter;
+use tsundoku_core::queue::{EntryState, JobQueue, QueueEntry, QueueEvent, QueueSetup};
+
+struct QueueHarness {
+    queue: JobQueue,
+    changes: tokio::sync::mpsc::UnboundedReceiver<QueueEvent>,
+}
+
+impl QueueHarness {
+    fn open(root: &Path, config: Config, scraper: &FakeScraper) -> Self {
+        let (tx, changes) = tokio::sync::mpsc::unbounded_channel();
+        let scraper = scraper.clone();
+        let setup = QueueSetup {
+            path: Some(root.join("queue.json")),
+            library: SharedLibrary::new(open_library(root)),
+            load_config: Arc::new(move || Ok(config.clone())),
+            registry: Arc::new(move |_: &Config| scraper.registry()),
+            events: Reporter::from(tx),
+        };
+        Self {
+            queue: JobQueue::open(setup).unwrap(),
+            changes,
+        }
+    }
+
+    /// Waits until the entries satisfy `ready`.
+    async fn until(&mut self, ready: impl Fn(&[QueueEntry]) -> bool) -> Vec<QueueEntry> {
+        loop {
+            let entries = self.queue.entries();
+            if ready(&entries) {
+                return entries;
+            }
+            tokio::time::timeout(Duration::from_secs(5), self.changes.recv())
+                .await
+                .unwrap_or_else(|_| panic!("queue never got there: {entries:#?}"));
+        }
+    }
+}
+
+fn state(entries: &[QueueEntry], index: usize) -> EntryState {
+    entries[index].state
+}
+
+#[tokio::test]
+async fn queue_runs_jobs_one_after_another_and_saves_them() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, None),
+        &two_chapters(),
+    );
+    harness.queue.enqueue(spec_without_scout());
+    harness.queue.enqueue(spec_without_scout());
+
+    let entries = harness
+        .until(|entries| entries.iter().all(|entry| entry.state == EntryState::Done))
+        .await;
+    assert_eq!(entries[0].chapters_translated, 2);
+    // The second job found everything already done.
+    assert_eq!(entries[1].chapters_translated, 0);
+    assert_eq!(entries[0].title.as_deref(), Some("偽の小説"));
+
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.path().join("queue.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["entries"][1]["state"], "done");
+}
+
+#[tokio::test]
+async fn held_entries_wait_and_cancel_moves_on() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let mut scraper = two_chapters();
+    scraper.hang_chapter = Some(1);
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, None),
+        &scraper,
+    );
+
+    let hanging = harness.queue.enqueue(spec_without_scout());
+    let mut second_only = spec_without_scout();
+    second_only.start = Some(2);
+    let held = harness.queue.enqueue(second_only);
+    harness.queue.pause(held);
+
+    harness
+        .until(|entries| entries[0].status.activity == "Downloading chapter 1")
+        .await;
+    harness.queue.cancel(hanging);
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Cancelled)
+        .await;
+    assert_eq!(state(&entries, 1), EntryState::Held);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(state(&harness.queue.entries(), 1), EntryState::Held);
+
+    harness.queue.resume(held);
+    let entries = harness
+        .until(|entries| state(entries, 1) == EntryState::Done)
+        .await;
+    assert_eq!(entries[1].chapters_translated, 1);
+
+    harness.queue.clear_finished();
+    assert!(harness.queue.entries().is_empty());
+}
+
+#[tokio::test]
+async fn reopened_queue_restarts_running_jobs_and_keeps_paused_ones_held() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    std::fs::write(
+        root.path().join("queue.json"),
+        format!(
+            r#"{{"next_id": 2, "entries": [
+                {{"id": 1, "spec": {{"url": "{NOVEL_URL}", "scout": {{"enabled": false}}}}, "state": "running"}},
+                {{"id": 2, "spec": {{"url": "{NOVEL_URL}"}}, "state": "paused"}}
+            ]}}"#
+        ),
+    )
+    .unwrap();
+
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, None),
+        &two_chapters(),
+    );
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+    assert_eq!(state(&entries, 1), EntryState::Held);
+    let id = harness.queue.enqueue(spec_without_scout());
+    assert_eq!(id.0, 3);
+}
+
+#[tokio::test]
+async fn queue_reports_failures_and_retries() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let mut scraper = two_chapters();
+    scraper.fail_chapter = Some(2);
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, None),
+        &scraper,
+    );
+
+    let id = harness.queue.enqueue(spec_without_scout());
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Failed)
+        .await;
+    let error = entries[0].error.as_deref().unwrap();
+    assert!(
+        error.starts_with("Failed to download chapter 2: "),
+        "{error}"
+    );
+
+    harness.queue.retry(id);
+    harness
+        .until(|entries| state(entries, 0) == EntryState::Failed)
+        .await;
+    assert_eq!(scraper.downloads.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn queue_waits_for_name_review() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scout = scout_api().await;
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, Some(&scout)),
+        &two_chapters(),
+    );
+    let id = harness.queue.enqueue(JobSpec::new(NOVEL_URL));
+
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::NeedsReview)
+        .await;
+    let file = entries[0].status.review_file.clone().unwrap();
+    let review =
+        job::review::ReviewFile::from_json(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(review.names["太郎"].english.as_deref(), Some("Taro"));
+
+    harness.queue.complete_review(id);
+    harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+}

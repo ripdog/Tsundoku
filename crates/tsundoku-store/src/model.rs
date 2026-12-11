@@ -209,6 +209,58 @@ pub struct Translation {
     pub alignment: Vec<Segment>,
 }
 
+impl Translation {
+    /// The source position matching translated paragraph `paragraph`, `fraction`
+    /// of the way through it. Positions are `(paragraph index, fraction in 0..1)`.
+    ///
+    /// Paragraph-aligned segments map one to one; chunk-aligned segments map
+    /// proportionally. Returns `None` if the translation has no alignment.
+    pub fn source_position(&self, paragraph: u32, fraction: f32) -> Option<(u32, f32)> {
+        map_position(
+            self.alignment.iter().map(|s| (&s.target, &s.source)),
+            paragraph,
+            fraction,
+        )
+    }
+
+    /// The translated position matching source paragraph `paragraph`, `fraction`
+    /// of the way through it. A source line outside every segment (such as a
+    /// blank line) maps to the start of the next segment.
+    pub fn target_position(&self, paragraph: u32, fraction: f32) -> Option<(u32, f32)> {
+        map_position(
+            self.alignment.iter().map(|s| (&s.source, &s.target)),
+            paragraph,
+            fraction,
+        )
+    }
+}
+
+/// Maps a position through `(from, to)` range pairs, which are in order.
+fn map_position<'a>(
+    pairs: impl Iterator<Item = (&'a Range<u32>, &'a Range<u32>)>,
+    index: u32,
+    fraction: f32,
+) -> Option<(u32, f32)> {
+    let fraction = fraction.clamp(0.0, 1.0);
+    let mut last: Option<&Range<u32>> = None;
+    for (from, to) in pairs {
+        if to.is_empty() {
+            continue;
+        }
+        if from.contains(&index) {
+            let through = ((index - from.start) as f32 + fraction) / from.len() as f32;
+            let scaled = through * to.len() as f32;
+            let offset = (scaled.floor() as u32).min(to.len() as u32 - 1);
+            return Some((to.start + offset, (scaled - offset as f32).clamp(0.0, 1.0)));
+        }
+        if from.start > index {
+            return Some((to.start, 0.0));
+        }
+        last = Some(to);
+    }
+    last.map(|to| (to.end - 1, 1.0))
+}
+
 /// The effective English rendering of one name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameChoice {
@@ -231,4 +283,56 @@ pub struct ReadingPosition {
     pub paragraph: u32,
     /// How far through that paragraph, 0.0–1.0.
     pub fraction: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn translation(alignment: Vec<Segment>) -> Translation {
+        Translation {
+            summary: TranslationSummary {
+                id: TranslationId("t".into()),
+                number: 1,
+                source: BlobHash("h".into()),
+                title: String::new(),
+                model: String::new(),
+                device: crate::clock::DeviceId::from_stored("d".into()),
+                created: "0000000000000000-00000000-d".parse().unwrap(),
+            },
+            paragraphs: Vec::new(),
+            alignment,
+        }
+    }
+
+    fn segment(source: Range<u32>, target: Range<u32>) -> Segment {
+        Segment { source, target }
+    }
+
+    #[test]
+    fn paragraph_alignment_maps_one_to_one_keeping_fraction() {
+        // Source lines 0, 2, 3 (line 1 blank) became paragraphs 0, 1, 2.
+        let t = translation(vec![
+            segment(0..1, 0..1),
+            segment(2..3, 1..2),
+            segment(3..4, 2..3),
+        ]);
+        assert_eq!(t.source_position(1, 0.25), Some((2, 0.25)));
+        assert_eq!(t.target_position(3, 0.5), Some((2, 0.5)));
+        // The blank line jumps to the next paragraph.
+        assert_eq!(t.target_position(1, 0.7), Some((1, 0.0)));
+        // Past the end stays on the last paragraph.
+        assert_eq!(t.target_position(9, 0.0), Some((2, 1.0)));
+    }
+
+    #[test]
+    fn chunk_alignment_maps_proportionally() {
+        // Four source lines rendered as two paragraphs.
+        let t = translation(vec![segment(0..4, 0..2)]);
+        assert_eq!(t.target_position(0, 0.0), Some((0, 0.0)));
+        assert_eq!(t.target_position(1, 0.0), Some((0, 0.5)));
+        assert_eq!(t.target_position(3, 0.5), Some((1, 0.75)));
+        assert_eq!(t.source_position(1, 0.5), Some((3, 0.0)));
+        assert_eq!(translation(Vec::new()).source_position(0, 0.0), None);
+    }
 }

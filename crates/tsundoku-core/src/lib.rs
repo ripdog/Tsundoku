@@ -15,6 +15,7 @@ pub mod job;
 pub mod name_mapping;
 pub mod name_scout;
 pub mod progress;
+pub mod queue;
 pub mod scrapers;
 pub mod translator;
 pub mod utils;
@@ -23,7 +24,7 @@ pub mod work_queue;
 // Re-export commonly used types
 pub use config::Config;
 pub use error::{ConfigError, NameMappingError, ScraperError, TranslationError};
-pub use job::{JobError, JobEvent, JobHandle, JobOutcome, JobSpec};
+pub use job::{JobController, JobError, JobEvent, JobHandle, JobOutcome, JobSpec};
 pub use name_mapping::{NameEntry, NameMappingStore, NamePart};
 pub use name_scout::NameScout;
 pub use scrapers::{ChapterInfo, ChapterList, NovelInfo, Scraper, ScraperRegistry, SourceLanguage};

@@ -30,7 +30,9 @@ mod error;
 mod events;
 mod gate;
 pub(crate) mod output;
+pub mod review;
 mod runner;
+pub mod status;
 
 pub use error::JobError;
 pub use events::{JobEvent, JobPhase, ScoutSkipReason};
@@ -43,7 +45,8 @@ use tokio::task::JoinHandle;
 use tsundoku_store::SharedLibrary;
 
 /// What a job should do.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct JobSpec {
     /// URL of the novel.
     pub url: String,
@@ -72,7 +75,8 @@ impl JobSpec {
 }
 
 /// Name scouting behaviour for a job.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ScoutOptions {
     /// Whether to scout chapters for character names at all.
     pub enabled: bool,
@@ -80,6 +84,12 @@ pub struct ScoutOptions {
     pub limit: Option<u32>,
     /// Whether to wait for a name review after scouting found new chapters.
     pub review: bool,
+}
+
+impl Default for JobSpec {
+    fn default() -> Self {
+        Self::new(String::new())
+    }
 }
 
 impl Default for ScoutOptions {
@@ -117,18 +127,6 @@ pub struct JobOutcome {
 /// Receiver of a job's events. Closes when the job finishes.
 pub type JobEvents = mpsc::UnboundedReceiver<JobEvent>;
 
-/// Controls a running job.
-///
-/// Dropping the handle does not stop the job, but a job that is paused or
-/// waiting for a name review when its handle is dropped is cancelled, since
-/// nothing could resume it.
-#[derive(Debug)]
-pub struct JobHandle {
-    control: watch::Sender<JobControl>,
-    review: mpsc::UnboundedSender<()>,
-    task: JoinHandle<Result<JobOutcome, JobError>>,
-}
-
 /// Starts a job on the current tokio runtime.
 ///
 /// `config` should already have any per-run overrides applied (worker counts,
@@ -154,15 +152,21 @@ pub fn spawn(
     let task = tokio::spawn(runner.run());
     (
         JobHandle {
-            control,
-            review,
+            controller: JobController { control, review },
             task,
         },
         events_rx,
     )
 }
 
-impl JobHandle {
+/// Controls a running job. Cheap to clone; every clone controls the same job.
+#[derive(Debug, Clone)]
+pub struct JobController {
+    control: watch::Sender<JobControl>,
+    review: mpsc::UnboundedSender<()>,
+}
+
+impl JobController {
     /// Pauses at the next chapter boundary. In-flight chapters finish first.
     pub fn pause(&self) {
         self.set(JobControl::Pause);
@@ -183,23 +187,12 @@ impl JobHandle {
         *self.control.borrow()
     }
 
-    /// Tells the job the user has finished editing the name mapping file.
+    /// Tells the job the user has finished editing the name review file.
     ///
     /// The job reloads the file. If it is invalid, the job emits
     /// [`JobEvent::NameReviewRejected`] and waits for this call again.
     pub fn complete_name_review(&self) {
         let _ = self.review.send(());
-    }
-
-    /// Waits for the job to finish.
-    pub async fn wait(self) -> Result<JobOutcome, JobError> {
-        self.task.await.unwrap_or_else(|error| {
-            if error.is_panic() {
-                Err(JobError::Panicked(error.to_string()))
-            } else {
-                Err(JobError::Cancelled)
-            }
-        })
     }
 
     fn set(&self, control: JobControl) {
@@ -212,5 +205,59 @@ impl JobHandle {
                 true
             }
         });
+    }
+}
+
+/// A running job: control it, then [`wait`](JobHandle::wait) for the outcome.
+///
+/// Dropping the handle (and every [`JobController`]) while the job runs lets it
+/// finish on its own; dropping them while it is paused or awaiting name review
+/// cancels it, since nothing could resume it.
+#[derive(Debug)]
+pub struct JobHandle {
+    controller: JobController,
+    task: JoinHandle<Result<JobOutcome, JobError>>,
+}
+
+impl JobHandle {
+    /// A controller for this job, usable while another task waits on it.
+    pub fn controller(&self) -> JobController {
+        self.controller.clone()
+    }
+
+    /// Pauses at the next chapter boundary. In-flight chapters finish first.
+    pub fn pause(&self) {
+        self.controller.pause();
+    }
+
+    /// Resumes a paused job.
+    pub fn resume(&self) {
+        self.controller.resume();
+    }
+
+    /// Cancels the job, abandoning in-flight chapters. Work already saved is kept.
+    pub fn cancel(&self) {
+        self.controller.cancel();
+    }
+
+    /// The most recently requested run state.
+    pub fn control(&self) -> JobControl {
+        self.controller.control()
+    }
+
+    /// Tells the job the user has finished editing the name review file.
+    pub fn complete_name_review(&self) {
+        self.controller.complete_name_review();
+    }
+
+    /// Waits for the job to finish.
+    pub async fn wait(self) -> Result<JobOutcome, JobError> {
+        self.task.await.unwrap_or_else(|error| {
+            if error.is_panic() {
+                Err(JobError::Panicked(error.to_string()))
+            } else {
+                Err(JobError::Cancelled)
+            }
+        })
     }
 }
