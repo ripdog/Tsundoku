@@ -10,6 +10,7 @@ pub mod agent_translation;
 pub mod config;
 mod cookies;
 pub mod error;
+pub mod import;
 pub mod job;
 pub mod name_mapping;
 pub mod name_scout;

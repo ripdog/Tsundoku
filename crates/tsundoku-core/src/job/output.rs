@@ -65,7 +65,11 @@ pub(crate) async fn translation_exists(
     chapter_num_str: &str,
 ) -> std::io::Result<bool> {
     let pattern = format!("{} - ", chapter_num_str);
-    let mut entries = tokio::fs::read_dir(story_dir).await?;
+    let mut entries = match tokio::fs::read_dir(story_dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
     while let Some(entry) = entries.next_entry().await? {
         let is_file = tokio::fs::metadata(entry.path())
             .await
@@ -75,6 +79,40 @@ pub(crate) async fn translation_exists(
         }
     }
     Ok(false)
+}
+
+/// Deletes translated files for this chapter number from `story_dir`, so a
+/// re-translation replaces them.
+pub(crate) async fn remove_translations(
+    story_dir: &Path,
+    chapter_num_str: &str,
+) -> std::io::Result<()> {
+    let pattern = format!("{} - ", chapter_num_str);
+    let mut entries = match tokio::fs::read_dir(story_dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let is_file = tokio::fs::metadata(entry.path())
+            .await
+            .is_ok_and(|metadata| metadata.is_file());
+        if is_file && entry.file_name().to_string_lossy().starts_with(&pattern) {
+            tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Where the editable name list for a review is written.
+pub(crate) fn review_file(names_dir: &Path, site: &str, novel_id: &str) -> PathBuf {
+    // Colons are not allowed in Windows file names.
+    let name = if cfg!(windows) {
+        format!("{} - {}.review.json", site, novel_id)
+    } else {
+        format!("{}: {}.review.json", site, novel_id)
+    };
+    names_dir.join(name)
 }
 
 /// File name for a chapter: `{number} - {title}.txt`, within the byte limit.

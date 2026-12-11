@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 tsundoku-core.workspace = true
+tsundoku-store.workspace = true
 
 anyhow.workspace = true
 clap.workspace = true

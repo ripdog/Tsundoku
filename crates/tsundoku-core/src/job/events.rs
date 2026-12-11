@@ -69,16 +69,16 @@ pub enum JobEvent {
         /// Chapters already scouted.
         covered_chapters: usize,
     },
-    /// No story folder exists yet, so the title is being translated to name one.
+    /// The novel title is being translated, the first time the novel is seen.
     TranslatingFolderTitle,
-    /// The story folder was chosen.
+    /// The story folder for text files was chosen (only when text files are enabled).
     StoryFolder {
         /// Folder name inside the output directory.
         name: String,
         /// True if the folder already existed.
         existing: bool,
     },
-    /// These chapters were already downloaded and were loaded from disk.
+    /// These chapters were already in the library.
     ChaptersAlreadyDownloaded {
         /// Chapter numbers.
         chapters: Vec<u32>,
@@ -159,11 +159,11 @@ pub enum JobEvent {
     },
     /// Live translation progress or a notice.
     Translation(TranslationEvent),
-    /// A chapter was translated and saved.
+    /// A chapter was translated and saved to the library.
     ChapterTranslated {
         /// Chapter number.
         number: u32,
-        /// File name inside the story folder.
-        file: String,
+        /// Text file written inside the story folder, if text files are enabled.
+        file: Option<String>,
     },
 }

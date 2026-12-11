@@ -91,6 +91,38 @@ editor_command = "kate"  # or "vim", "nano", "code", "notepad", etc.
 
 If not specified, Tsundoku will auto-detect a suitable editor based on your platform.
 
+#### Library and Text Files
+
+Everything Tsundoku downloads and translates is kept in a library database. Each
+story is also written out as text files in `output_directory` unless you turn
+that off:
+
+```toml
+[paths]
+output_directory = "~/Novels"
+library_path = "/path/to/library.sqlite3"  # default: see below
+write_text_files = true
+```
+
+The library defaults to:
+
+- Linux: `~/.local/share/Tsundoku/library.sqlite3`
+- macOS: `~/Library/Application Support/Tsundoku/library.sqlite3`
+- Windows: `%APPDATA%\Tsundoku\library.sqlite3`
+
+#### Paragraph Alignment
+
+Tsundoku numbers each source paragraph (`⟪12⟫ ...`) and asks the model to keep
+the numbers, so every translated paragraph can be matched to its original. This
+is what lets a reader jump between the translation and the original at the same
+place. If a model mangles the markers, that chunk is matched as a whole instead.
+Turn the markers off for models that handle them badly:
+
+```toml
+[translation]
+paragraph_markers = false
+```
+
 ## Usage
 
 Download and translate a novel:
@@ -105,6 +137,8 @@ tsundoku https://ncode.syosetu.com/n1234ab/
 - `--end N`: Stop downloading at chapter N (1-based, inclusive)
 - `--no-name-pause`: Skip manual name mapping review pause
 - `--no-name-scout`: Skip name extraction (no scout API key required)
+- `--retranslate`: Translate chapters again even if already translated. Earlier
+  translations are kept in the library; the newest is shown and written to the text files
 - `--debug`: Enable scraper debug logging
 
 ### Examples
@@ -120,6 +154,30 @@ Download without pausing for name review:
 ```bash
 tsundoku --no-name-pause https://kakuyomu.jp/works/1234567890
 ```
+
+Re-translate chapters 1-3 with a newly configured model:
+
+```bash
+tsundoku --retranslate --start 1 --end 3 https://ncode.syosetu.com/n1234ab/
+```
+
+### Upgrading From Text-File Versions
+
+Versions before the library kept everything in story folders. Import them once:
+
+```bash
+tsundoku import
+```
+
+This reads every `[site: id] Title` folder in `output_directory` (or a folder you
+name: `tsundoku import ~/Novels`) along with its name mapping file, and adds them
+to the library. Imported translations are recorded with the model
+`unknown (imported)`. Folders named only `[id] Title`, from very old versions,
+are skipped with a warning; rename them to `[site: id] Title` to import them.
+Importing again skips novels already in the library.
+
+Until a novel is imported, running a job for it stops with a reminder instead of
+downloading and paying to translate its chapters again.
 
 ### Pixiv Login Cookies
 
@@ -271,6 +329,8 @@ concurrent processes through SQLite transactions.
   context, and assembly of completed chapters.
 - `crates/tsundoku-cli/src/agent_cli.rs`: JSON command adapter, scraping/preparation, and file export.
 
+Agent-driven translation uses its own workspace and does not write to the library yet.
+
 The existing URL-based API translation mode is unchanged. Agent-driven name
 scouting is not implemented yet.
 
@@ -280,16 +340,17 @@ scouting is not implemented yet.
 2. **Name Scout**: Extracts character names using LLM and builds a mapping
 3. **Review** (optional): Pause to let you manually review/edit name mappings
 4. **Translate**: Applies name mappings and translates content using LLM
-5. **Save**: Stores translated chapters as text files
+5. **Save**: Stores chapters and translations in the library, and as text files
 
 ### Resume Capability
 
 Tsundoku is fully resumable at every stage:
 
-- **Already downloaded chapters are skipped** - Original text files are checked before downloading
-- **Already translated chapters are skipped** - Translated files are checked before translation
+- **Already downloaded chapters are skipped** - Chapters already in the library are not downloaded again
+- **Already translated chapters are skipped** - Chapters with a translation in the library are not translated again
 - **Name scouting tracks coverage** - Chapters that have been scanned for names won't be scanned again
-- **Progress is saved incrementally** - Name mappings are saved after each successful API call
+- **Progress is saved incrementally** - Each chapter and its names are saved as soon as they are done
+- **Missing text files are restored** - Deleted text files are rewritten from the library without any API calls
 
 This means you can:
 - Stop and restart the program at any time
@@ -322,30 +383,24 @@ One-shot stories:
 
 ## Name Mapping System
 
-Tsundoku automatically extracts character names and builds a persistent mapping database. The system uses a voting mechanism to determine the best English rendering of each Japanese name, with mappings stored in:
+Tsundoku automatically extracts character names and keeps them in the library.
+Each time a chapter is scouted, every name found counts as a vote for its English
+rendering; the rendering with the most votes is used.
 
-- Linux: `~/.local/share/Tsundoku/names/`
-- macOS: `~/Library/Application Support/Tsundoku/names/`
-- Windows: `%APPDATA%\Tsundoku\names\`
-
-You can manually edit the JSON files to correct name mappings. The format is:
+When the review pause opens your editor, it shows a file like this:
 
 ```json
 {
   "names": {
-    "太郎": {
-      "part": "given",
-      "votes": {
-        "Taro": 5,
-        "Tarou": 2
-      },
-      "english": "Taro",
-      "count": 5
-    }
-  },
-  "coverage": [1, 2, 3]
+    "太郎": { "english": "Taro", "part": "given" },
+    "田中": { "english": "Tanaka", "part": "family" }
+  }
 }
 ```
+
+Change an `english` value to fix a name, set it to `""` or delete the entry to
+stop replacing that name, or add entries. Only the names you change are pinned;
+the rest keep following the votes. The file is deleted once the review is done.
 
 ## Development
 

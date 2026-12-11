@@ -2368,6 +2368,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tsundoku-core",
+ "tsundoku-store",
  "which",
 ]
 

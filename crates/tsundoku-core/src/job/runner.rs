@@ -5,23 +5,31 @@ use super::gate::Gate;
 use super::output;
 use super::{JobError, JobOutcome, JobSpec};
 use crate::config::Config;
-use crate::name_mapping::{NameEntry, NameMappingStore};
+use crate::name_mapping::{NameEntry, NamePart, apply_names, is_acceptable};
 use crate::name_scout::{
     NameScout, NameScoutEvent, NameScoutProgress, ScoutProgressInfo, build_chapter_payload,
 };
 use crate::progress::Reporter;
 use crate::scrapers::{ChapterInfo, ChapterList, NovelInfo, Scraper, ScraperRegistry};
-use crate::translator::{ProgressInfo, TranslationEvent, TranslationProgress, Translator};
+use crate::translator::{
+    ProgressInfo, TranslatedText, TranslationEvent, TranslationProgress, Translator, split_lines,
+};
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use tokio::sync::mpsc;
+use tsundoku_store::{
+    BlobHash, Library, NameChoice, NewTranslation, NovelKey, SharedLibrary, StoreError,
+};
 
 /// Owns everything a job needs; consumed by [`Runner::run`].
 pub(crate) struct Runner {
     pub(crate) config: Config,
     pub(crate) registry: ScraperRegistry,
+    pub(crate) library: SharedLibrary,
     pub(crate) spec: JobSpec,
     pub(crate) events: Reporter<JobEvent>,
     pub(crate) gate: Gate,
@@ -34,6 +42,8 @@ struct Ctx<'a> {
     spec: &'a JobSpec,
     scraper: &'a dyn Scraper,
     novel: &'a NovelInfo,
+    key: &'a NovelKey,
+    library: &'a SharedLibrary,
     translator: &'a Translator,
     scout: &'a NameScout,
     events: &'a Reporter<JobEvent>,
@@ -44,12 +54,22 @@ impl Ctx<'_> {
     fn emit(&self, event: JobEvent) {
         self.events.report(event);
     }
+
+    /// Runs `work` against the library off the async runtime.
+    async fn library<R, F>(&self, work: F) -> Result<R, JobError>
+    where
+        F: FnOnce(&mut Library) -> Result<R, StoreError> + Send + 'static,
+        R: Send + 'static,
+    {
+        Ok(self.library.call(work).await?)
+    }
 }
 
-/// A downloaded chapter, ready to scout and translate.
+/// A chapter's original text, ready to scout and translate.
 struct Chapter {
     number: u32,
     title: String,
+    revision: BlobHash,
     content: String,
 }
 
@@ -57,7 +77,7 @@ struct Chapter {
 struct PendingTranslation {
     number: u32,
     title: String,
-    chapter_num_str: String,
+    revision: BlobHash,
     mapped_title: String,
     mapped_content: String,
 }
@@ -65,8 +85,9 @@ struct PendingTranslation {
 /// A translated chapter, ready to save.
 struct TranslatedChapter {
     number: u32,
-    file: String,
-    content: String,
+    revision: BlobHash,
+    title: String,
+    text: TranslatedText,
 }
 
 impl Runner {
@@ -74,6 +95,7 @@ impl Runner {
         let Runner {
             config,
             registry,
+            library,
             spec,
             events,
             gate,
@@ -121,12 +143,46 @@ impl Runner {
             });
         }
 
-        let names_dir = config.names_dir().map_err(JobError::Config)?;
-        let mut names = NameMappingStore::new(&names_dir, scraper.id(), &novel.novel_id)
-            .map_err(JobError::NameMappingLoad)?;
+        // A novel translated before the library existed must be imported first,
+        // or every chapter would be downloaded and translated again.
+        let key = NovelKey::new(scraper.id(), novel.novel_id.as_str());
+        let output_dir = output::expand_path(&config.paths.output_directory);
+        let known = {
+            let key = key.clone();
+            library.call(move |library| library.novel(&key)).await?
+        };
+        if known.is_none()
+            && let Some(folder) =
+                output::find_story_folder(&output_dir, scraper.id(), &novel.novel_id).await
+        {
+            return Err(JobError::NotImported { folder });
+        }
+        {
+            let key = key.clone();
+            let title = novel.title.clone();
+            let url = novel.base_url.clone();
+            let oneshot = chapter_list.is_oneshot();
+            library
+                .call(move |library| {
+                    library.set_novel_info(&key, Some(&title), None, Some(&url), Some(oneshot))
+                })
+                .await?;
+        }
+
+        let (name_count, covered) = {
+            let key = key.clone();
+            library
+                .call(move |library| {
+                    Ok::<_, StoreError>((
+                        library.name_mapping(&key)?.len(),
+                        library.scout_coverage(&key)?.len(),
+                    ))
+                })
+                .await?
+        };
         events.report(JobEvent::NameMappingLoaded {
-            names: names.len(),
-            covered_chapters: names.coverage().len(),
+            names: name_count,
+            covered_chapters: covered,
         });
 
         // Select source-language instructions while retaining the user's configured prompts.
@@ -153,27 +209,35 @@ impl Runner {
             spec: &spec,
             scraper,
             novel: &novel,
+            key: &key,
+            library: &library,
             translator: &translator,
             scout: &scout,
             events: &events,
             gate: &gate,
         };
-        let output_dir = output::expand_path(&config.paths.output_directory);
 
-        match &chapter_list {
-            ChapterList::OneShot => run_oneshot(&ctx, &output_dir, &mut names, &mut review).await,
-            ChapterList::Chapters(chapters) => {
-                run_chapters(
-                    &ctx,
-                    &output_dir,
-                    chapters,
-                    (start, end),
-                    &mut names,
-                    &mut review,
-                )
-                .await
-            }
-        }
+        let (layout, chapters) = match &chapter_list {
+            ChapterList::OneShot => (
+                Layout::OneShot,
+                vec![ChapterInfo {
+                    number: 1,
+                    title: novel.title.clone(),
+                    url: novel.base_url.clone(),
+                }],
+            ),
+            ChapterList::Chapters(chapters) => (
+                Layout::Chapters {
+                    total: chapters.len(),
+                },
+                chapters
+                    .iter()
+                    .filter(|chapter| (start..=end).contains(&chapter.number))
+                    .cloned()
+                    .collect(),
+            ),
+        };
+        run_pipeline(&ctx, &output_dir, layout, &chapters, &mut review).await
     }
 }
 
@@ -214,168 +278,125 @@ fn chapter_range(
     Ok((start_chapter, end_chapter))
 }
 
-/// Downloads, scouts and translates a one-shot story.
-async fn run_oneshot(
-    ctx: &Ctx<'_>,
-    output_dir: &Path,
-    names: &mut NameMappingStore,
-    review: &mut mpsc::UnboundedReceiver<()>,
-) -> Result<JobOutcome, JobError> {
-    ctx.emit(JobEvent::PhaseStarted(JobPhase::Downloading));
-    let story_dir = resolve_story_dir(ctx, output_dir).await?;
-    create_dir(&story_dir).await?;
-
-    ctx.gate.checkpoint().await?;
-    let original_path = story_dir.join(output::ONESHOT_ORIGINAL);
-    let content = if file_exists(&original_path).await {
-        ctx.emit(JobEvent::ChaptersAlreadyDownloaded { chapters: vec![1] });
-        read_file(&original_path).await?
-    } else {
-        ctx.emit(JobEvent::ChapterDownloading {
-            number: 1,
-            title: ctx.novel.title.clone(),
-        });
-        let content = ctx
-            .gate
-            .cancellable(ctx.scraper.download_chapter(&ctx.novel.base_url))
-            .await?
-            .map_err(|source| JobError::Download { chapter: 1, source })?;
-        write_file(&original_path, &content).await?;
-        ctx.emit(JobEvent::ChapterDownloaded {
-            number: 1,
-            chars: content.chars().count(),
-        });
-        content
-    };
-
-    let chapter = Chapter {
-        number: 1,
-        title: ctx.novel.title.clone(),
-        content,
-    };
-    if scout_names(ctx, names, std::slice::from_ref(&chapter)).await? && ctx.spec.scout.review {
-        review_names(ctx, names, review).await?;
-    }
-
-    ctx.emit(JobEvent::PhaseStarted(JobPhase::Translating));
-    let translated_path = story_dir.join(output::ONESHOT_TRANSLATED);
-    if file_exists(&translated_path).await {
-        ctx.emit(JobEvent::TranslationStarted {
-            chapters: 0,
-            workers: 1,
-        });
-        ctx.emit(JobEvent::ChaptersAlreadyTranslated { chapters: vec![1] });
-        return Ok(JobOutcome {
-            story_dir,
-            chapters_downloaded: 1,
-            chapters_translated: 0,
-        });
-    }
-
-    ctx.emit(JobEvent::TranslationStarted {
-        chapters: 1,
-        workers: 1,
-    });
-    ctx.gate.checkpoint().await?;
-    let worker = 1;
-    ctx.emit(JobEvent::ChapterTranslating {
-        worker,
-        number: 1,
-        title: chapter.title.clone(),
-    });
-    let reporter = translation_reporter(ctx);
-    let info = ProgressInfo {
-        chapter: 1,
-        worker,
-        reporter: reporter.clone(),
-    };
-    let mapped_content = names.apply_to_text(&chapter.content);
-    let translated = ctx
-        .gate
-        .cancellable(
-            ctx.translator
-                .translate(&mapped_content, false, Some(&info)),
-        )
-        .await?
-        .map_err(|source| JobError::Translate { chapter: 1, source })?;
-    reporter.report(TranslationEvent::Progress(TranslationProgress::idle(
-        worker,
-    )));
-
-    write_file(&translated_path, &translated).await?;
-    ctx.emit(JobEvent::ChapterTranslated {
-        number: 1,
-        file: output::ONESHOT_TRANSLATED.to_string(),
-    });
-
-    Ok(JobOutcome {
-        story_dir,
-        chapters_downloaded: 1,
-        chapters_translated: 1,
-    })
+/// How a story's text files are laid out.
+#[derive(Debug, Clone, Copy)]
+enum Layout {
+    /// `original.txt` and `oneshot.txt` in the story folder.
+    OneShot,
+    /// `Original/NNN - title.txt` and `NNN - translated title.txt`.
+    Chapters {
+        /// Chapters in the novel, for zero-padding.
+        total: usize,
+    },
 }
 
-/// Downloads, scouts and translates a range of a multi-chapter story.
-async fn run_chapters(
+/// The story's folder of text files, mirroring what is in the library.
+struct Mirror {
+    dir: PathBuf,
+    layout: Layout,
+}
+
+impl Mirror {
+    fn chapter_number(&self, number: u32) -> String {
+        match self.layout {
+            Layout::OneShot => number.to_string(),
+            Layout::Chapters { total } => output::chapter_number(number, total),
+        }
+    }
+
+    fn original_path(&self, number: u32, title: &str) -> PathBuf {
+        match self.layout {
+            Layout::OneShot => self.dir.join(output::ONESHOT_ORIGINAL),
+            Layout::Chapters { .. } => {
+                self.dir
+                    .join(output::ORIGINAL_DIR)
+                    .join(output::chapter_filename(
+                        &self.chapter_number(number),
+                        title,
+                    ))
+            }
+        }
+    }
+
+    async fn create(&self) -> Result<(), JobError> {
+        match self.layout {
+            Layout::OneShot => create_dir(&self.dir).await,
+            Layout::Chapters { .. } => create_dir(&self.dir.join(output::ORIGINAL_DIR)).await,
+        }
+    }
+
+    /// Writes the original text unless its file already exists.
+    async fn write_original(&self, number: u32, title: &str, text: &str) -> Result<(), JobError> {
+        let path = self.original_path(number, title);
+        if !file_exists(&path).await {
+            write_file(&path, text).await?;
+        }
+        Ok(())
+    }
+
+    async fn has_translation(&self, number: u32) -> Result<bool, JobError> {
+        match self.layout {
+            Layout::OneShot => Ok(file_exists(&self.dir.join(output::ONESHOT_TRANSLATED)).await),
+            Layout::Chapters { .. } => {
+                output::translation_exists(&self.dir, &self.chapter_number(number))
+                    .await
+                    .map_err(JobError::io(format!(
+                        "Failed to list translations in {}",
+                        self.dir.display()
+                    )))
+            }
+        }
+    }
+
+    /// Writes a translation, replacing any earlier file for the chapter.
+    /// Returns the file name.
+    async fn write_translation(
+        &self,
+        number: u32,
+        title: &str,
+        paragraphs: &[String],
+    ) -> Result<String, JobError> {
+        let file = match self.layout {
+            Layout::OneShot => output::ONESHOT_TRANSLATED.to_string(),
+            Layout::Chapters { .. } => {
+                let chapter_num_str = self.chapter_number(number);
+                output::remove_translations(&self.dir, &chapter_num_str)
+                    .await
+                    .map_err(JobError::io(format!(
+                        "Failed to replace the translation of chapter {number} in {}",
+                        self.dir.display()
+                    )))?;
+                output::chapter_filename(&chapter_num_str, title)
+            }
+        };
+        write_file(&self.dir.join(&file), &paragraphs.join("\n\n")).await?;
+        Ok(file)
+    }
+}
+
+/// Downloads, scouts and translates the chosen chapters.
+async fn run_pipeline(
     ctx: &Ctx<'_>,
     output_dir: &Path,
+    layout: Layout,
     chapters: &[ChapterInfo],
-    (start, end): (u32, u32),
-    names: &mut NameMappingStore,
     review: &mut mpsc::UnboundedReceiver<()>,
 ) -> Result<JobOutcome, JobError> {
     ctx.emit(JobEvent::PhaseStarted(JobPhase::Downloading));
-    let story_dir = resolve_story_dir(ctx, output_dir).await?;
-    let original_dir = story_dir.join(output::ORIGINAL_DIR);
-    create_dir(&original_dir).await?;
-
-    let total_chapters = chapters.len();
-    let mut downloaded = Vec::new();
-    let mut already_downloaded = Vec::new();
-
-    for info in chapters
-        .iter()
-        .filter(|chapter| (start..=end).contains(&chapter.number))
-    {
-        ctx.gate.checkpoint().await?;
-
-        let chapter_num_str = output::chapter_number(info.number, total_chapters);
-        let original_path =
-            original_dir.join(output::chapter_filename(&chapter_num_str, &info.title));
-
-        let content = if file_exists(&original_path).await {
-            already_downloaded.push(info.number);
-            read_file(&original_path).await?
-        } else {
-            flush_already_downloaded(ctx, &mut already_downloaded);
-            ctx.emit(JobEvent::ChapterDownloading {
-                number: info.number,
-                title: info.title.clone(),
-            });
-            let content = ctx
-                .gate
-                .cancellable(ctx.scraper.download_chapter(&info.url))
-                .await?
-                .map_err(|source| JobError::Download {
-                    chapter: info.number,
-                    source,
-                })?;
-            write_file(&original_path, &content).await?;
-            ctx.emit(JobEvent::ChapterDownloaded {
-                number: info.number,
-                chars: content.chars().count(),
-            });
-            content
+    let translated_title = novel_translated_title(ctx).await?;
+    let mirror = if ctx.config.paths.write_text_files {
+        let mirror = Mirror {
+            dir: resolve_story_dir(ctx, output_dir, &translated_title).await,
+            layout,
         };
+        mirror.create().await?;
+        Some(mirror)
+    } else {
+        None
+    };
 
-        downloaded.push(Chapter {
-            number: info.number,
-            title: info.title.clone(),
-            content,
-        });
-    }
-    flush_already_downloaded(ctx, &mut already_downloaded);
-
+    let downloaded = download_chapters(ctx, mirror.as_ref(), chapters).await?;
+    let story_dir = mirror.as_ref().map(|mirror| mirror.dir.clone());
     if downloaded.is_empty() {
         ctx.emit(JobEvent::NoChapters);
         return Ok(JobOutcome {
@@ -385,13 +406,12 @@ async fn run_chapters(
         });
     }
 
-    if scout_names(ctx, names, &downloaded).await? && ctx.spec.scout.review {
-        review_names(ctx, names, review).await?;
+    if scout_names(ctx, &downloaded).await? && ctx.spec.scout.review {
+        review_names(ctx, review).await?;
     }
 
     ctx.emit(JobEvent::PhaseStarted(JobPhase::Translating));
-    let chapters_translated =
-        translate_chapters(ctx, names, &downloaded, &story_dir, total_chapters).await?;
+    let chapters_translated = translate_chapters(ctx, mirror.as_ref(), &downloaded).await?;
 
     Ok(JobOutcome {
         story_dir,
@@ -400,42 +420,128 @@ async fn run_chapters(
     })
 }
 
-/// Reports a run of chapters that were loaded from disk instead of downloaded.
+/// The novel's English title, translating it the first time.
+async fn novel_translated_title(ctx: &Ctx<'_>) -> Result<String, JobError> {
+    let key = ctx.key.clone();
+    let stored = ctx
+        .library(move |library| {
+            Ok(library
+                .novel(&key)?
+                .and_then(|novel| novel.translated_title))
+        })
+        .await?;
+    if let Some(title) = stored {
+        return Ok(title);
+    }
+
+    ctx.emit(JobEvent::TranslatingFolderTitle);
+    let title = ctx
+        .gate
+        .cancellable(ctx.translator.translate(&ctx.novel.title, true, None))
+        .await?
+        .map_err(JobError::FolderTitle)?;
+    let key = ctx.key.clone();
+    let stored_title = title.clone();
+    ctx.library(move |library| library.set_novel_info(&key, None, Some(&stored_title), None, None))
+        .await?;
+    Ok(title)
+}
+
+/// Finds the story's folder, or names a new one from the translated title.
+async fn resolve_story_dir(ctx: &Ctx<'_>, output_dir: &Path, translated_title: &str) -> PathBuf {
+    let scraper_id = ctx.scraper.id();
+    let novel_id = &ctx.novel.novel_id;
+    let (name, existing) = match output::find_story_folder(output_dir, scraper_id, novel_id).await {
+        Some(name) => (name, true),
+        None => (
+            output::new_folder_name(scraper_id, novel_id, translated_title),
+            false,
+        ),
+    };
+    let story_dir = output_dir.join(&name);
+    ctx.emit(JobEvent::StoryFolder { name, existing });
+    story_dir
+}
+
+/// Loads chapters already in the library and downloads the rest.
+async fn download_chapters(
+    ctx: &Ctx<'_>,
+    mirror: Option<&Mirror>,
+    chapters: &[ChapterInfo],
+) -> Result<Vec<Chapter>, JobError> {
+    let mut downloaded = Vec::new();
+    let mut already_downloaded = Vec::new();
+
+    for info in chapters {
+        ctx.gate.checkpoint().await?;
+
+        let key = ctx.key.clone();
+        let number = info.number;
+        let stored = ctx
+            .library(move |library| library.source_chapter(&key, number))
+            .await?;
+
+        let chapter = match stored {
+            Some(stored) => {
+                already_downloaded.push(info.number);
+                Chapter {
+                    number: info.number,
+                    title: info.title.clone(),
+                    revision: stored.revision,
+                    content: stored.text,
+                }
+            }
+            None => {
+                flush_already_downloaded(ctx, &mut already_downloaded);
+                ctx.emit(JobEvent::ChapterDownloading {
+                    number: info.number,
+                    title: info.title.clone(),
+                });
+                let content = ctx
+                    .gate
+                    .cancellable(ctx.scraper.download_chapter(&info.url))
+                    .await?
+                    .map_err(|source| JobError::Download {
+                        chapter: info.number,
+                        source,
+                    })?;
+                let key = ctx.key.clone();
+                let (title, url, text) = (info.title.clone(), info.url.clone(), content.clone());
+                let revision = ctx
+                    .library(move |library| {
+                        library.add_source_chapter(&key, number, &title, Some(&url), &text)
+                    })
+                    .await?;
+                ctx.emit(JobEvent::ChapterDownloaded {
+                    number: info.number,
+                    chars: content.chars().count(),
+                });
+                Chapter {
+                    number: info.number,
+                    title: info.title.clone(),
+                    revision,
+                    content,
+                }
+            }
+        };
+        if let Some(mirror) = mirror {
+            mirror
+                .write_original(chapter.number, &chapter.title, &chapter.content)
+                .await?;
+        }
+        downloaded.push(chapter);
+    }
+    flush_already_downloaded(ctx, &mut already_downloaded);
+    Ok(downloaded)
+}
+
+/// Reports a run of chapters that were already in the library.
 fn flush_already_downloaded(ctx: &Ctx<'_>, chapters: &mut Vec<u32>) {
     if !chapters.is_empty() {
         ctx.emit(JobEvent::ChaptersAlreadyDownloaded {
             chapters: std::mem::take(chapters),
         });
     }
-}
-
-/// Finds the story's folder, or names a new one from the translated title.
-async fn resolve_story_dir(ctx: &Ctx<'_>, output_dir: &Path) -> Result<PathBuf, JobError> {
-    let scraper_id = ctx.scraper.id();
-    let novel_id = &ctx.novel.novel_id;
-
-    if let Some(name) = output::find_story_folder(output_dir, scraper_id, novel_id).await {
-        let story_dir = output_dir.join(&name);
-        ctx.emit(JobEvent::StoryFolder {
-            name,
-            existing: true,
-        });
-        return Ok(story_dir);
-    }
-
-    ctx.emit(JobEvent::TranslatingFolderTitle);
-    let translated_title = ctx
-        .gate
-        .cancellable(ctx.translator.translate(&ctx.novel.title, true, None))
-        .await?
-        .map_err(JobError::FolderTitle)?;
-    let name = output::new_folder_name(scraper_id, novel_id, &translated_title);
-    let story_dir = output_dir.join(&name);
-    ctx.emit(JobEvent::StoryFolder {
-        name,
-        existing: false,
-    });
-    Ok(story_dir)
 }
 
 /// Hands out worker slot numbers (1-based) to concurrent chapter jobs.
@@ -463,24 +569,24 @@ impl WorkerPool {
     }
 }
 
-/// Scouts chapters not yet covered by the name mapping, recording their names.
+/// Scouts chapters not yet scouted, recording their names as votes.
 /// Returns whether any chapter was scouted.
-async fn scout_names(
-    ctx: &Ctx<'_>,
-    names: &mut NameMappingStore,
-    chapters: &[Chapter],
-) -> Result<bool, JobError> {
+async fn scout_names(ctx: &Ctx<'_>, chapters: &[Chapter]) -> Result<bool, JobError> {
     if !ctx.spec.scout.enabled {
         ctx.emit(JobEvent::ScoutSkipped(ScoutSkipReason::Disabled));
         return Ok(false);
     }
 
     ctx.emit(JobEvent::PhaseStarted(JobPhase::Scouting));
+    let key = ctx.key.clone();
+    let covered: BTreeSet<u32> = ctx
+        .library(move |library| library.scout_coverage(&key))
+        .await?;
     let limit = ctx.spec.scout.limit;
     let uncovered: Vec<&Chapter> = chapters
         .iter()
         .filter(|chapter| limit.is_none_or(|limit| chapter.number <= limit))
-        .filter(|chapter| !names.is_chapter_covered(chapter.number))
+        .filter(|chapter| !covered.contains(&chapter.number))
         .collect();
 
     if uncovered.is_empty() {
@@ -512,20 +618,36 @@ async fn scout_names(
             break;
         };
         let (number, name_chunks) = result?;
-        for entries in &name_chunks {
-            names.record_votes(entries);
-        }
-        names.add_coverage(&[number]);
-        names.save().map_err(JobError::NameMappingSave)?;
+        let names_found = name_chunks.iter().map(Vec::len).sum();
+        let votes: Vec<(String, String, String)> = name_chunks
+            .into_iter()
+            .flatten()
+            .filter(is_acceptable)
+            .map(|entry| {
+                (
+                    entry.original,
+                    entry.english,
+                    entry.part.as_str().to_string(),
+                )
+            })
+            .collect();
+        let key = ctx.key.clone();
+        ctx.library(move |library| {
+            library.add_name_votes(&key, &votes)?;
+            library.add_scout_coverage(&key, &[number])
+        })
+        .await?;
         ctx.emit(JobEvent::ChapterScouted {
             number,
-            names_found: name_chunks.iter().map(Vec::len).sum(),
+            names_found,
         });
     }
 
-    ctx.emit(JobEvent::ScoutFinished {
-        total_names: names.len(),
-    });
+    let key = ctx.key.clone();
+    let total_names = ctx
+        .library(move |library| Ok(library.name_mapping(&key)?.len()))
+        .await?;
+    ctx.emit(JobEvent::ScoutFinished { total_names });
     Ok(true)
 }
 
@@ -567,17 +689,92 @@ async fn scout_chapter(
     Ok((chapter.number, name_chunks))
 }
 
-/// Waits for the user to edit and confirm the name mapping file.
+/// The editable name list written for a review.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ReviewFile {
+    names: BTreeMap<String, ReviewName>,
+}
+
+/// One name in the review file. An empty or null `english` removes the name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct ReviewName {
+    english: Option<String>,
+    #[serde(default)]
+    part: NamePart,
+}
+
+impl ReviewFile {
+    fn from_mapping(mapping: &BTreeMap<String, NameChoice>) -> Self {
+        Self {
+            names: mapping
+                .iter()
+                .map(|(original, choice)| {
+                    (
+                        original.clone(),
+                        ReviewName {
+                            english: Some(choice.english.clone()),
+                            part: choice.part.parse().unwrap_or_default(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// The manual changes that turn `before` into `self`:
+    /// `(original, english or None to remove, part)`.
+    fn changes_from(&self, before: &ReviewFile) -> Vec<(String, Option<String>, NamePart)> {
+        let mut changes = Vec::new();
+        for (original, edited) in &self.names {
+            let english = edited
+                .english
+                .as_deref()
+                .map(str::trim)
+                .filter(|english| !english.is_empty())
+                .map(str::to_string);
+            let normalised = ReviewName {
+                english: english.clone(),
+                part: edited.part,
+            };
+            match before.names.get(original) {
+                Some(old) if *old == normalised => {}
+                None if english.is_none() => {}
+                _ => changes.push((original.clone(), english, edited.part)),
+            }
+        }
+        for (original, old) in &before.names {
+            if !self.names.contains_key(original) {
+                changes.push((original.clone(), None, old.part));
+            }
+        }
+        changes
+    }
+}
+
+/// Writes the name list for the user to edit, waits for them to confirm, and
+/// records their changes as manual overrides.
 async fn review_names(
     ctx: &Ctx<'_>,
-    names: &mut NameMappingStore,
     review: &mut mpsc::UnboundedReceiver<()>,
 ) -> Result<(), JobError> {
     ctx.emit(JobEvent::PhaseStarted(JobPhase::AwaitingNameReview));
+    let names_dir = ctx.config.names_dir().map_err(JobError::Config)?;
+    create_dir(&names_dir).await?;
+    let names_file = output::review_file(&names_dir, ctx.scraper.id(), &ctx.novel.novel_id);
+
+    let key = ctx.key.clone();
+    let mapping = ctx
+        .library(move |library| library.name_mapping(&key))
+        .await?;
+    let before = ReviewFile::from_mapping(&mapping);
+    let json = serde_json::to_string_pretty(&before)
+        .map_err(|error| JobError::io("Failed to write the name review file")(error.into()))?;
+    write_file(&names_file, &json).await?;
+
     // Ignore confirmations sent before this review was requested.
     while review.try_recv().is_ok() {}
     ctx.emit(JobEvent::NameReviewRequested {
-        names_file: names.filepath().to_path_buf(),
+        names_file: names_file.clone(),
     });
 
     loop {
@@ -585,14 +782,29 @@ async fn review_names(
             // The handle is gone, so nobody can ever confirm the review.
             return Err(JobError::Cancelled);
         }
-        match names.reload_from_disk() {
-            Ok(()) => {
+        let edited = read_file(&names_file)
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                serde_json::from_str::<ReviewFile>(&text).map_err(|error| error.to_string())
+            });
+        match edited {
+            Ok(edited) => {
+                let changes = edited.changes_from(&before);
+                let key = ctx.key.clone();
+                ctx.library(move |library| {
+                    for (original, english, part) in &changes {
+                        library.set_name(&key, original, english.as_deref(), part.as_str())?;
+                    }
+                    Ok(())
+                })
+                .await?;
+                // The library holds the result; a stale file would only mislead.
+                let _ = tokio::fs::remove_file(&names_file).await;
                 ctx.emit(JobEvent::NameReviewAccepted);
                 return Ok(());
             }
-            Err(error) => ctx.emit(JobEvent::NameReviewRejected {
-                error: error.to_string(),
-            }),
+            Err(error) => ctx.emit(JobEvent::NameReviewRejected { error }),
         }
     }
 }
@@ -602,36 +814,57 @@ fn translation_reporter(ctx: &Ctx<'_>) -> Reporter<TranslationEvent> {
     Reporter::new(move |event| events.report(JobEvent::Translation(event)))
 }
 
-/// Translates chapters that have no translated file yet. Returns how many
-/// were translated.
+/// Translates chapters without a translation (all of them when re-translating),
+/// saving each to the library. Returns how many were translated.
 async fn translate_chapters(
     ctx: &Ctx<'_>,
-    names: &NameMappingStore,
+    mirror: Option<&Mirror>,
     chapters: &[Chapter],
-    story_dir: &Path,
-    total_chapters: usize,
 ) -> Result<usize, JobError> {
+    let key = ctx.key.clone();
+    let names = ctx
+        .library(move |library| library.name_mapping(&key))
+        .await?;
+    let apply = |text: &str| {
+        apply_names(
+            text,
+            names
+                .iter()
+                .map(|(original, choice)| (original.as_str(), choice.english.as_str())),
+        )
+    };
+
     let mut pending = Vec::new();
     let mut already_translated = Vec::new();
-
     for chapter in chapters {
-        let chapter_num_str = output::chapter_number(chapter.number, total_chapters);
-        let exists = output::translation_exists(story_dir, &chapter_num_str)
-            .await
-            .map_err(JobError::io(format!(
-                "Failed to list translations in {}",
-                story_dir.display()
-            )))?;
-        if exists {
-            already_translated.push(chapter.number);
-            continue;
+        if !ctx.spec.retranslate {
+            let key = ctx.key.clone();
+            let number = chapter.number;
+            let current = ctx
+                .library(move |library| library.current_translation(&key, number))
+                .await?;
+            if let Some(current) = current {
+                already_translated.push(chapter.number);
+                if let Some(mirror) = mirror
+                    && !mirror.has_translation(chapter.number).await?
+                {
+                    mirror
+                        .write_translation(
+                            chapter.number,
+                            &current.summary.title,
+                            &current.paragraphs,
+                        )
+                        .await?;
+                }
+                continue;
+            }
         }
         pending.push(PendingTranslation {
             number: chapter.number,
             title: chapter.title.clone(),
-            chapter_num_str,
-            mapped_title: names.apply_to_text(&chapter.title),
-            mapped_content: names.apply_to_text(&chapter.content),
+            revision: chapter.revision.clone(),
+            mapped_title: apply(&chapter.title),
+            mapped_content: apply(&chapter.content),
         });
     }
 
@@ -665,11 +898,29 @@ async fn translate_chapters(
             break;
         };
         let chapter = result?;
-        write_file(&story_dir.join(&chapter.file), &chapter.content).await?;
-        ctx.emit(JobEvent::ChapterTranslated {
-            number: chapter.number,
-            file: chapter.file,
-        });
+        let file = match mirror {
+            Some(mirror) => Some(
+                mirror
+                    .write_translation(chapter.number, &chapter.title, &chapter.text.paragraphs)
+                    .await?,
+            ),
+            None => None,
+        };
+        let number = chapter.number;
+        let translation = NewTranslation {
+            novel: ctx.key.clone(),
+            number,
+            source: chapter.revision,
+            title: chapter.title,
+            paragraphs: chapter.text.paragraphs,
+            alignment: chapter.text.alignment,
+            model: ctx.translator.model().to_string(),
+            prompt_hash: ctx.translator.prompt_hash(),
+            paragraph_markers: ctx.config.translation.paragraph_markers,
+        };
+        ctx.library(move |library| library.add_translation(translation))
+            .await?;
+        ctx.emit(JobEvent::ChapterTranslated { number, file });
         count += 1;
     }
     Ok(count)
@@ -709,7 +960,7 @@ async fn translate_chapter(
         worker,
         reporter,
     };
-    let translated_title = ctx
+    let title = ctx
         .gate
         .cancellable(
             ctx.translator
@@ -720,12 +971,12 @@ async fn translate_chapter(
             chapter: job.number,
             source,
         })?;
-    let content = ctx
+    // Name substitution never adds or removes lines, so paragraph indices
+    // still refer to the original text.
+    let paragraphs = split_lines(&job.mapped_content);
+    let text = ctx
         .gate
-        .cancellable(
-            ctx.translator
-                .translate(&job.mapped_content, false, Some(&info)),
-        )
+        .cancellable(ctx.translator.translate_content(&paragraphs, Some(&info)))
         .await?
         .map_err(|source| JobError::Translate {
             chapter: job.number,
@@ -734,8 +985,9 @@ async fn translate_chapter(
 
     Ok(TranslatedChapter {
         number: job.number,
-        file: output::chapter_filename(&job.chapter_num_str, &translated_title),
-        content,
+        revision: job.revision,
+        title,
+        text,
     })
 }
 
@@ -804,6 +1056,59 @@ mod tests {
         assert_eq!(
             chapter_range(None, None, &ChapterList::OneShot).ok(),
             Some((1, 1))
+        );
+    }
+
+    fn review(entries: &[(&str, Option<&str>, NamePart)]) -> ReviewFile {
+        ReviewFile {
+            names: entries
+                .iter()
+                .map(|(original, english, part)| {
+                    (
+                        original.to_string(),
+                        ReviewName {
+                            english: english.map(str::to_string),
+                            part: *part,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn review_changes_cover_edits_removals_and_additions_only() {
+        let before = review(&[
+            ("太郎", Some("Taro"), NamePart::Given),
+            ("田中", Some("Tanaka"), NamePart::Family),
+            ("花子", Some("Hanako"), NamePart::Given),
+            ("次郎", Some("Jiro"), NamePart::Given),
+        ]);
+        let after = review(&[
+            ("太郎", Some(" Taro "), NamePart::Given),
+            ("田中", Some("Tanaka"), NamePart::Unknown),
+            ("花子", Some(""), NamePart::Given),
+            ("三郎", Some("Saburo"), NamePart::Given),
+            ("四郎", None, NamePart::Given),
+        ]);
+        let mut changes = after.changes_from(&before);
+        changes.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            changes,
+            vec![
+                (
+                    "三郎".to_string(),
+                    Some("Saburo".to_string()),
+                    NamePart::Given
+                ),
+                ("次郎".to_string(), None, NamePart::Given),
+                (
+                    "田中".to_string(),
+                    Some("Tanaka".to_string()),
+                    NamePart::Unknown
+                ),
+                ("花子".to_string(), None, NamePart::Given),
+            ]
         );
     }
 }

@@ -28,6 +28,7 @@ pub struct Renderer {
     console: Console,
     editor_command: Option<String>,
     oneshot: bool,
+    download_section_shown: bool,
     status: StatusLine,
 }
 
@@ -38,6 +39,7 @@ impl Renderer {
             console,
             editor_command,
             oneshot: false,
+            download_section_shown: false,
             status: StatusLine::None,
         }
     }
@@ -89,7 +91,7 @@ impl Renderer {
                 names, covered_chapters
             )),
             JobEvent::TranslatingFolderTitle => {
-                self.console.step("Translating title for folder name...");
+                self.console.step("Translating novel title...");
             }
             JobEvent::StoryFolder { name, existing } => {
                 if existing {
@@ -98,11 +100,9 @@ impl Renderer {
                 } else {
                     self.console.success(&format!("Creating folder: {}", name));
                 }
-                if !self.oneshot {
-                    self.console.section("Download Phase");
-                }
             }
             JobEvent::ChaptersAlreadyDownloaded { chapters } => {
+                self.show_download_section();
                 if self.oneshot {
                     self.console
                         .info("Original content already exists, loading...");
@@ -114,6 +114,7 @@ impl Renderer {
                 }
             }
             JobEvent::ChapterDownloading { number, title } => {
+                self.show_download_section();
                 if self.oneshot {
                     self.console.step("Downloading original content...");
                 } else {
@@ -237,17 +238,24 @@ impl Renderer {
             JobEvent::Translation(TranslationEvent::Notice(notice)) => {
                 self.notice(notice.error, &notice.message);
             }
-            JobEvent::ChapterTranslated { file, .. } => {
+            JobEvent::ChapterTranslated { number, file } => {
                 clear_status_line();
-                if self.oneshot {
-                    self.console.success("Translation saved");
-                } else {
-                    self.console.success(&format!("Saved: {}", file));
+                match file {
+                    _ if self.oneshot => self.console.success("Translation saved"),
+                    Some(file) => self.console.success(&format!("Saved: {}", file)),
+                    None => self.console.success(&format!("Saved chapter {}", number)),
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn show_download_section(&mut self) {
+        if !self.oneshot && !self.download_section_shown {
+            self.download_section_shown = true;
+            self.console.section("Download Phase");
+        }
     }
 
     fn phase_started(&mut self, phase: JobPhase) {

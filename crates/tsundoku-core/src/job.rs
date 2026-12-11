@@ -2,17 +2,21 @@
 //!
 //! A job runs the whole pipeline for one novel URL: fetch metadata, download
 //! chapters, scout character names, wait for an optional name review, and
-//! translate. It runs on its own tokio task and reports everything it does as
+//! translate. Everything is saved to the library; text files are optionally
+//! written too. It runs on its own tokio task and reports everything it does as
 //! [`JobEvent`]s, so any frontend (CLI, desktop, mobile) can render it.
 //! The [`JobHandle`] pauses, resumes or cancels it, and answers name reviews.
 //!
 //! ```no_run
-//! # async fn example(config: tsundoku_core::Config) -> Result<(), tsundoku_core::job::JobError> {
+//! # async fn example(config: tsundoku_core::Config) -> Result<(), Box<dyn std::error::Error>> {
 //! use tsundoku_core::ScraperRegistry;
 //! use tsundoku_core::job::{self, JobEvent, JobSpec};
+//! use tsundoku_store::{Library, SharedLibrary};
 //!
 //! let registry = ScraperRegistry::new(&config.scraping);
-//! let (handle, mut events) = job::spawn(config, registry, JobSpec::new("https://ncode.syosetu.com/n1234ab/"));
+//! let library = SharedLibrary::new(Library::open(&config.library_path()?)?);
+//! let spec = JobSpec::new("https://ncode.syosetu.com/n1234ab/");
+//! let (handle, mut events) = job::spawn(config, registry, library, spec);
 //! while let Some(event) = events.recv().await {
 //!     if let JobEvent::NameReviewRequested { .. } = event {
 //!         handle.complete_name_review();
@@ -25,7 +29,7 @@
 mod error;
 mod events;
 mod gate;
-mod output;
+pub(crate) mod output;
 mod runner;
 
 pub use error::JobError;
@@ -36,6 +40,7 @@ use crate::scrapers::ScraperRegistry;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use tsundoku_store::SharedLibrary;
 
 /// What a job should do.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +53,9 @@ pub struct JobSpec {
     pub end: Option<u32>,
     /// Name scouting behaviour.
     pub scout: ScoutOptions,
+    /// Translate chapters again even if they already have a translation. The
+    /// new translation is kept alongside the old ones and shown by default.
+    pub retranslate: bool,
 }
 
 impl JobSpec {
@@ -58,6 +66,7 @@ impl JobSpec {
             start: None,
             end: None,
             scout: ScoutOptions::default(),
+            retranslate: false,
         }
     }
 }
@@ -97,8 +106,8 @@ pub enum JobControl {
 /// Summary of a finished job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobOutcome {
-    /// Folder holding the story's original and translated files.
-    pub story_dir: PathBuf,
+    /// Folder holding the story's text files, if text files are enabled.
+    pub story_dir: Option<PathBuf>,
     /// Chapters within the requested range that are now downloaded.
     pub chapters_downloaded: usize,
     /// Chapters translated by this run (excluding ones translated earlier).
@@ -124,13 +133,19 @@ pub struct JobHandle {
 ///
 /// `config` should already have any per-run overrides applied (worker counts,
 /// debug flags). Events start flowing immediately.
-pub fn spawn(config: Config, registry: ScraperRegistry, spec: JobSpec) -> (JobHandle, JobEvents) {
+pub fn spawn(
+    config: Config,
+    registry: ScraperRegistry,
+    library: SharedLibrary,
+    spec: JobSpec,
+) -> (JobHandle, JobEvents) {
     let (control, control_rx) = watch::channel(JobControl::Run);
     let (review, review_rx) = mpsc::unbounded_channel();
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let runner = runner::Runner {
         config,
         registry,
+        library,
         spec,
         events: events_tx.into(),
         gate: gate::Gate::new(control_rx),

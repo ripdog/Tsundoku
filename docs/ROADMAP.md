@@ -1,6 +1,6 @@
 # Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
 
-Status: Phases 0 and 1 done; Phase 2 next. Last revised 2026-12-12.
+Status: Phases 0–2 done; Phase 3 next. Last revised 2026-12-12.
 
 ## Goals
 
@@ -163,11 +163,25 @@ Known limitations, accepted for v1:
 - Left for later: Pixiv's `--debug` diagnostics still `eprintln!` from core; move them to
   `tracing` when the desktop app needs a log view.
 
-### Phase 2: Store
+### Phase 2: Store (done)
 - SQLite schema per the data model, migrations, HLC, op log.
 - Paragraph-structured source storage; translation alignment (prototype marker format here).
 - Importer for existing output folders and name-mapping JSON.
 - CLI reads/writes the store; re-translation supported.
+- As built: `crates/tsundoku-store` holds the library. Every change is an op applied
+  through one path for local and remote changes; a two-device convergence test covers
+  the merge rules. Paragraphs are source lines; markers are `⟪n⟫` (n = line index + 1),
+  on by default (`translation.paragraph_markers`), with chunk-level fallback.
+- Text files are still written as a mirror (`paths.write_text_files`, default on) and
+  rewritten from the library when missing. `tsundoku import` is the only way old folders
+  enter the library; a job for an unimported novel that has a folder stops with
+  `NotImported` rather than paying to translate it again.
+- Name review edits a `{site}: {id}.review.json` snapshot; only changed names become
+  overrides, so unedited names keep following votes.
+- Left for later: agent-driven translation (`tsundoku agent`) still writes only to its
+  own workspace; one-shot chapter titles imported from old folders use the English
+  folder title; alignment JSON is verbose (~13 KB per chapter) and could be compacted
+  before sync.
 
 ### Phase 3: Desktop app (cxx-qt + QML)
 - Library view; reader (themes, fonts, line spacing, paged/scroll, glossary, translation picker,

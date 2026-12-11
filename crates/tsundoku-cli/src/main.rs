@@ -10,9 +10,13 @@ use clap_complete::{Shell, generate};
 use console::Console;
 use std::io;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use tsundoku_core::config::Config;
+use tsundoku_core::import::{self, ImportEvent, SkipReason};
 use tsundoku_core::job::{self, JobSpec, ScoutOptions};
+use tsundoku_core::progress::Reporter;
 use tsundoku_core::scrapers::ScraperRegistry;
+use tsundoku_store::{Library, SharedLibrary};
 
 /// Japanese and Korean web novel downloader and translator.
 #[derive(Parser, Debug)]
@@ -60,6 +64,11 @@ struct Args {
     #[arg(long)]
     translation_workers: Option<NonZeroUsize>,
 
+    /// Translate chapters again even if already translated. Earlier
+    /// translations stay in the library; the new one is shown by default.
+    #[arg(long)]
+    retranslate: bool,
+
     /// Enable debug logging for scrapers.
     #[arg(long)]
     debug: bool,
@@ -67,6 +76,13 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Add story folders and name files from older versions to the library.
+    ///
+    /// Novels already in the library are skipped, so this is safe to rerun.
+    Import {
+        /// Folder holding the story folders. Defaults to the configured output directory.
+        output_dir: Option<PathBuf>,
+    },
     /// Prepare, claim, submit, and inspect externally translated work as JSON.
     Agent {
         #[command(subcommand)]
@@ -83,8 +99,10 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    if let Some(Command::Agent { command }) = args.command {
-        return agent_cli::run(command).await;
+    match args.command {
+        Some(Command::Agent { command }) => return agent_cli::run(command).await,
+        Some(Command::Import { output_dir }) => return run_import(output_dir).await,
+        None => {}
     }
 
     let novel_url = args
@@ -147,14 +165,82 @@ async fn main() -> Result<()> {
             limit: args.name_scout_limit,
             review: !args.no_name_pause,
         },
+        retranslate: args.retranslate,
     };
+    let library = open_library(&config)?;
     let registry = ScraperRegistry::new(&config.scraping);
     let editor_command = config.paths.editor_command.clone();
-    let (handle, events) = job::spawn(config, registry, spec);
+    let (handle, events) = job::spawn(config, registry, library, spec);
     render::Renderer::new(console.clone(), editor_command)
         .run(handle, events)
         .await?;
 
     console.section("Done!");
+    Ok(())
+}
+
+/// Opens the library database named by the config.
+fn open_library(config: &Config) -> Result<SharedLibrary> {
+    let path = config.library_path()?;
+    let library = Library::open(&path)
+        .with_context(|| format!("Failed to open library: {}", path.display()))?;
+    Ok(SharedLibrary::new(library))
+}
+
+/// Imports story folders from before the library existed.
+async fn run_import(output_dir: Option<PathBuf>) -> Result<()> {
+    let console = Console::new();
+    console.section("Tsundoku - Import");
+    let config = Config::load().context("Failed to load configuration")?;
+    let output_dir = output_dir.unwrap_or_else(|| config.paths.output_directory.clone());
+    let names_dir = config.names_dir()?;
+    let library = open_library(&config)?;
+    console.info(&format!("Importing from: {}", output_dir.display()));
+    console.info(&format!("Library: {}", config.library_path()?.display()));
+
+    let reporter = {
+        let console = console.clone();
+        Reporter::new(move |event| {
+            match event {
+            ImportEvent::Imported(novel) => {
+                console.success(&format!(
+                    "{}: {} chapters, {} translations, {} names",
+                    novel.folder, novel.chapters, novel.translations, novel.names
+                ));
+                for file in &novel.unmatched_translations {
+                    console.warning(&format!("  Skipped {file}: no original to pair it with"));
+                }
+            }
+            ImportEvent::Skipped {
+                folder,
+                reason: SkipReason::LegacyName,
+            } => console.warning(&format!(
+                "{folder}: old folder name without the site; rename it to \"[site: id] Title\" to import it"
+            )),
+            ImportEvent::Skipped {
+                folder,
+                reason: SkipReason::Unreadable(error),
+            } => console.error(&format!("{folder}: not imported: {error}")),
+            ImportEvent::Skipped { .. } => {}
+            _ => {}
+        }
+        })
+    };
+    let report = import::import_folders(&library, output_dir, names_dir, Some(reporter))
+        .await
+        .context("Import failed")?;
+
+    let already = report
+        .skipped
+        .iter()
+        .filter(|(_, reason)| *reason == SkipReason::AlreadyInLibrary)
+        .count();
+    console.section("Done!");
+    console.info(&format!(
+        "Imported {} novels; {} already in the library; {} skipped",
+        report.imported.len(),
+        already,
+        report.skipped.len() - already
+    ));
     Ok(())
 }

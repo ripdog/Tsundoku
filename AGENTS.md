@@ -74,6 +74,7 @@ crates/
 │       ├── translator.rs   # Translation logic
 │       ├── name_mapping.rs # Name extraction and mapping
 │       ├── name_scout.rs   # LLM name extraction
+│       ├── import.rs       # `tsundoku import`: old story folders into the library
 │       ├── work_queue.rs   # Durable SQLite task queue
 │       └── scrapers/
 │           ├── mod.rs      # Scraper trait and registry
@@ -81,6 +82,7 @@ crates/
 │           ├── kakuyomu.rs
 │           ├── pixiv.rs
 │           └── novelpia.rs
+├── tsundoku-store/         # Library: SQLite op log, HLC, merge rules (sync-ready)
 └── tsundoku-cli/           # `tsundoku` binary
     ├── src/
     │   ├── main.rs         # Entry point, CLI handling
@@ -224,8 +226,10 @@ Configuration follows this precedence (highest to lowest):
 
 ### State Management
 
-- Name mappings are persisted to JSON after each modification
-- Chapter progress is tracked via filesystem (existence of translated files)
+- Novels, chapters, translations, names and reading positions live in the library
+  (`tsundoku-store`). Every change is an `Op`; local and remote ops go through the
+  same apply path, so new state must have a commutative, idempotent merge rule
+- Chapter progress is tracked in the library; text files are only a mirror
 - No global mutable state; pass dependencies explicitly
 
 ## Common Pitfalls

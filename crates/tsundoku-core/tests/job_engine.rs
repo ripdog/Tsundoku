@@ -9,6 +9,7 @@ use tsundoku_core::config::{ApiConfig, Config};
 use tsundoku_core::error::ScraperError;
 use tsundoku_core::job::{self, JobError, JobEvent, JobEvents, JobSpec, ScoutSkipReason};
 use tsundoku_core::scrapers::{ChapterInfo, ChapterList, NovelInfo, Scraper, ScraperRegistry};
+use tsundoku_store::{Library, NovelKey, SharedLibrary};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -132,11 +133,14 @@ fn spec_without_scout() -> JobSpec {
 
 /// Translation API answering every request with a streamed "Translated".
 async fn translation_api() -> MockServer {
+    translation_api_saying("Translated").await
+}
+
+/// Translation API answering every request with `text`.
+async fn translation_api_saying(text: &str) -> MockServer {
     let server = MockServer::start().await;
-    let sse = concat!(
-        "data: {\"choices\":[{\"delta\":{\"content\":\"Translated\"},\"index\":0}]}\n\n",
-        "data: [DONE]\n\n",
-    );
+    let chunk = serde_json::json!({ "choices": [{ "delta": { "content": text }, "index": 0 }] });
+    let sse = format!("data: {chunk}\n\ndata: [DONE]\n\n");
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream"))
@@ -170,22 +174,46 @@ fn story_dir(root: &Path) -> PathBuf {
     root.join("out").join(STORY_FOLDER)
 }
 
+fn library_path(root: &Path) -> PathBuf {
+    root.join("library.sqlite3")
+}
+
+fn open_library(root: &Path) -> Library {
+    Library::open(&library_path(root)).unwrap()
+}
+
+fn novel_key() -> NovelKey {
+    NovelKey::new("fake", "n1")
+}
+
+/// Starts a job against the library in `root`.
+fn start(
+    root: &Path,
+    config: Config,
+    scraper: &FakeScraper,
+    spec: JobSpec,
+) -> (job::JobHandle, JobEvents) {
+    let library = SharedLibrary::new(open_library(root));
+    job::spawn(config, scraper.registry(), library, spec)
+}
+
 #[tokio::test]
 async fn translates_every_chapter_into_story_files() {
     let root = tempfile::tempdir().unwrap();
     let translator = translation_api().await;
     let scraper = two_chapters();
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         spec_without_scout(),
     );
     let events = drain(&mut events).await;
     let outcome = handle.wait().await.unwrap();
 
     let story = story_dir(root.path());
-    assert_eq!(outcome.story_dir, story);
+    assert_eq!(outcome.story_dir.as_deref(), Some(story.as_path()));
     assert_eq!(outcome.chapters_downloaded, 2);
     assert_eq!(outcome.chapters_translated, 2);
     assert_eq!(
@@ -209,32 +237,51 @@ async fn translates_every_chapter_into_story_files() {
         })
         .collect();
     assert_eq!(saved.len(), 2);
+
+    let library = open_library(root.path());
+    let novel = library.novel(&novel_key()).unwrap().unwrap();
+    assert_eq!(novel.title.as_deref(), Some("偽の小説"));
+    assert_eq!(novel.translated_title.as_deref(), Some("Translated"));
+    assert_eq!(library.chapters(&novel_key()).unwrap().len(), 2);
+    let translation = library
+        .current_translation(&novel_key(), 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(translation.paragraphs, vec!["Translated"]);
+    assert_eq!(translation.summary.model, "test-model");
+    assert_eq!(translation.alignment.len(), 1);
 }
 
 #[tokio::test]
-async fn rerun_skips_work_already_on_disk() {
+async fn rerun_skips_work_in_the_library_and_restores_missing_files() {
     let root = tempfile::tempdir().unwrap();
     let translator = translation_api().await;
     let scraper = two_chapters();
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         spec_without_scout(),
     );
     drain(&mut events).await;
     handle.wait().await.unwrap();
     assert_eq!(scraper.downloads.load(Ordering::SeqCst), 2);
 
-    // A second run must make no API calls and no downloads.
+    // A second run must make no API calls and no downloads, but puts back
+    // text files that went missing.
+    let story = story_dir(root.path());
+    std::fs::remove_file(story.join("Original/2 - 第二章.txt")).unwrap();
+    std::fs::remove_file(story.join("1 - Translated.txt")).unwrap();
     let idle_api = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&idle_api)
         .await;
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &idle_api, None),
-        scraper.registry(),
+        &scraper,
         spec_without_scout(),
     );
     let events = drain(&mut events).await;
@@ -255,6 +302,14 @@ async fn rerun_skips_work_already_on_disk() {
         event,
         JobEvent::ChaptersAlreadyTranslated { chapters } if chapters == &[1, 2]
     )));
+    assert_eq!(
+        std::fs::read_to_string(story.join("Original/2 - 第二章.txt")).unwrap(),
+        "太郎は止まった。"
+    );
+    assert_eq!(
+        std::fs::read_to_string(story.join("1 - Translated.txt")).unwrap(),
+        "Translated"
+    );
 }
 
 #[tokio::test]
@@ -264,9 +319,10 @@ async fn scouted_names_are_reviewed_then_applied_to_translation() {
     let scout = scout_api().await;
     let scraper = two_chapters();
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, Some(&scout)),
-        scraper.registry(),
+        &scraper,
         JobSpec::new(NOVEL_URL),
     );
 
@@ -285,7 +341,8 @@ async fn scouted_names_are_reviewed_then_applied_to_translation() {
             }
             JobEvent::NameReviewRejected { .. } => {
                 rejected = true;
-                std::fs::write(names_file.as_ref().unwrap(), &original).unwrap();
+                let edited = original.replace("\"Taro\"", "\"Taroh\"");
+                std::fs::write(names_file.as_ref().unwrap(), edited).unwrap();
                 handle.complete_name_review();
             }
             JobEvent::NameReviewAccepted => accepted = true,
@@ -295,16 +352,30 @@ async fn scouted_names_are_reviewed_then_applied_to_translation() {
     handle.wait().await.unwrap();
 
     assert!(rejected && accepted);
-    let saved: serde_json::Value = serde_json::from_str(&original).unwrap();
-    assert_eq!(saved["names"]["太郎"]["english"], "Taro");
-    assert_eq!(saved["coverage"], serde_json::json!([1, 2]));
+    let offered: serde_json::Value = serde_json::from_str(&original).unwrap();
+    assert_eq!(offered["names"]["太郎"]["english"], "Taro");
+    assert_eq!(offered["names"]["太郎"]["part"], "given");
+    assert!(!names_file.unwrap().exists());
+
+    let library = open_library(root.path());
+    let names = library.name_mapping(&novel_key()).unwrap();
+    assert_eq!(names["太郎"].english, "Taroh");
+    assert!(names["太郎"].manual);
+    assert_eq!(
+        library
+            .scout_coverage(&novel_key())
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
 
     let requests = translator.received_requests().await.unwrap();
     let bodies: Vec<String> = requests
         .iter()
         .map(|request| String::from_utf8_lossy(&request.body).into_owned())
         .collect();
-    assert!(bodies.iter().any(|body| body.contains("Taroは走った")));
+    assert!(bodies.iter().any(|body| body.contains("Tarohは走った")));
     assert!(!bodies.iter().any(|body| body.contains("太郎")));
 }
 
@@ -314,9 +385,10 @@ async fn pause_holds_new_work_until_resumed() {
     let translator = translation_api().await;
     let scraper = two_chapters();
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         spec_without_scout(),
     );
     // The single-threaded test runtime has not polled the job yet.
@@ -351,9 +423,10 @@ async fn cancel_abandons_in_flight_work() {
     let mut scraper = two_chapters();
     scraper.hang_chapter = Some(1);
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         spec_without_scout(),
     );
     while let Some(event) = events.recv().await {
@@ -376,9 +449,10 @@ async fn download_failure_names_the_chapter() {
     let mut scraper = two_chapters();
     scraper.fail_chapter = Some(2);
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         spec_without_scout(),
     );
     drain(&mut events).await;
@@ -396,12 +470,15 @@ async fn translation_failure_names_the_chapter() {
         .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
         .mount(&failing_api)
         .await;
-    // An existing folder means no folder-title translation is needed.
-    std::fs::create_dir_all(story_dir(root.path())).unwrap();
+    // A known English title means the novel title needs no translation.
+    open_library(root.path())
+        .set_novel_info(&novel_key(), None, Some("Translated"), None, None)
+        .unwrap();
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &failing_api, None),
-        two_chapters().registry(),
+        &two_chapters(),
         spec_without_scout(),
     );
     drain(&mut events).await;
@@ -420,9 +497,10 @@ async fn invalid_requests_fail_before_any_work() {
 
     let mut unsupported = spec_without_scout();
     unsupported.url = "https://example.com/novel".to_string();
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         unsupported,
     );
     drain(&mut events).await;
@@ -433,9 +511,10 @@ async fn invalid_requests_fail_before_any_work() {
 
     let mut out_of_range = spec_without_scout();
     out_of_range.end = Some(3);
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         out_of_range,
     );
     drain(&mut events).await;
@@ -445,9 +524,10 @@ async fn invalid_requests_fail_before_any_work() {
     ));
 
     // Scouting needs a scout API key.
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        scraper.registry(),
+        &scraper,
         JobSpec::new(NOVEL_URL),
     );
     drain(&mut events).await;
@@ -460,9 +540,10 @@ async fn oneshot_story_uses_single_files() {
     let root = tempfile::tempdir().unwrap();
     let translator = translation_api().await;
 
-    let (handle, mut events) = job::spawn(
+    let (handle, mut events) = start(
+        root.path(),
         config(root.path(), &translator, None),
-        FakeScraper::default().registry(),
+        &FakeScraper::default(),
         spec_without_scout(),
     );
     let events = drain(&mut events).await;
@@ -483,4 +564,160 @@ async fn oneshot_story_uses_single_files() {
         std::fs::read_to_string(story.join("oneshot.txt")).unwrap(),
         "Translated"
     );
+    let library = open_library(root.path());
+    assert_eq!(
+        library.novel(&novel_key()).unwrap().unwrap().oneshot,
+        Some(true)
+    );
+    assert!(
+        library
+            .current_translation(&novel_key(), 1)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn story_folder_not_in_library_must_be_imported_first() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scraper = two_chapters();
+    std::fs::create_dir_all(story_dir(root.path())).unwrap();
+
+    let (handle, mut events) = start(
+        root.path(),
+        config(root.path(), &translator, None),
+        &scraper,
+        spec_without_scout(),
+    );
+    drain(&mut events).await;
+
+    let error = handle.wait().await.unwrap_err();
+    assert!(matches!(&error, JobError::NotImported { folder } if folder == STORY_FOLDER));
+    assert!(error.to_string().contains("tsundoku import"));
+    assert_eq!(scraper.downloads.load(Ordering::SeqCst), 0);
+    assert!(translator.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn retranslating_keeps_old_translations_and_replaces_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let scraper = two_chapters();
+    let first = translation_api().await;
+    let (handle, mut events) = start(
+        root.path(),
+        config(root.path(), &first, None),
+        &scraper,
+        spec_without_scout(),
+    );
+    drain(&mut events).await;
+    handle.wait().await.unwrap();
+
+    let better = translation_api_saying("Better").await;
+    let mut spec = spec_without_scout();
+    spec.start = Some(1);
+    spec.end = Some(1);
+    spec.retranslate = true;
+    let (handle, mut events) = start(
+        root.path(),
+        config(root.path(), &better, None),
+        &scraper,
+        spec,
+    );
+    drain(&mut events).await;
+    assert_eq!(handle.wait().await.unwrap().chapters_translated, 1);
+    assert_eq!(scraper.downloads.load(Ordering::SeqCst), 2);
+
+    let story = story_dir(root.path());
+    assert!(!story.join("1 - Translated.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(story.join("1 - Better.txt")).unwrap(),
+        "Better"
+    );
+    assert!(story.join("2 - Translated.txt").exists());
+
+    let library = open_library(root.path());
+    assert_eq!(library.translations(&novel_key(), 1).unwrap().len(), 2);
+    let current = library
+        .current_translation(&novel_key(), 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.summary.title, "Better");
+}
+
+#[tokio::test]
+async fn text_files_can_be_turned_off() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let mut config = config(root.path(), &translator, None);
+    config.paths.write_text_files = false;
+
+    let (handle, mut events) = start(root.path(), config, &two_chapters(), spec_without_scout());
+    let events = drain(&mut events).await;
+    let outcome = handle.wait().await.unwrap();
+
+    assert_eq!(outcome.story_dir, None);
+    assert_eq!(outcome.chapters_translated, 2);
+    assert!(!root.path().join("out").exists());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, JobEvent::ChapterTranslated { file: None, .. }))
+    );
+    assert_eq!(
+        open_library(root.path())
+            .chapters(&novel_key())
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn imported_novel_continues_without_redoing_work() {
+    let root = tempfile::tempdir().unwrap();
+    let story = story_dir(root.path());
+    std::fs::create_dir_all(story.join("Original")).unwrap();
+    std::fs::write(story.join("Original/1 - 第一章.txt"), "太郎は走った。").unwrap();
+    std::fs::write(story.join("Original/2 - 第二章.txt"), "太郎は止まった。").unwrap();
+    std::fs::write(story.join("1 - Old One.txt"), "Old one").unwrap();
+    std::fs::write(story.join("2 - Old Two.txt"), "Old two").unwrap();
+
+    let library = SharedLibrary::new(open_library(root.path()));
+    let report = tsundoku_core::import::import_folders(
+        &library,
+        root.path().join("out"),
+        root.path().join("names"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.imported.len(), 1);
+    drop(library);
+
+    let idle_api = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&idle_api)
+        .await;
+    let scraper = two_chapters();
+    let (handle, mut events) = start(
+        root.path(),
+        config(root.path(), &idle_api, None),
+        &scraper,
+        spec_without_scout(),
+    );
+    drain(&mut events).await;
+    let outcome = handle.wait().await.unwrap();
+
+    assert_eq!(outcome.chapters_translated, 0);
+    assert_eq!(scraper.downloads.load(Ordering::SeqCst), 0);
+    // The job fills in what the import could not know.
+    let novel = open_library(root.path())
+        .novel(&novel_key())
+        .unwrap()
+        .unwrap();
+    assert_eq!(novel.title.as_deref(), Some("偽の小説"));
+    assert_eq!(novel.translated_title.as_deref(), Some("Translated"));
 }

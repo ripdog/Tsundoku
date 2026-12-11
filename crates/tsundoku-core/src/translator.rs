@@ -72,8 +72,8 @@ impl TranslatedText {
     }
 }
 
-/// Splits text into lines, tolerating `\r\n`.
-fn split_lines(text: &str) -> Vec<&str> {
+/// Splits text into lines (the paragraphs alignment refers to), tolerating `\r\n`.
+pub fn split_lines(text: &str) -> Vec<&str> {
     text.split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
         .collect()

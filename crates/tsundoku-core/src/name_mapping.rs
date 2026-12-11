@@ -68,13 +68,24 @@ const ORIGINAL_NAME_DENYLIST: &[&str] = &[
 ];
 
 /// Indicates what part of a name this is (family name, given name, or unknown).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum NamePart {
     Family,
     Given,
     #[default]
     Unknown,
+}
+
+impl NamePart {
+    /// Lowercase name, as stored: `family`, `given` or `unknown`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Family => "family",
+            Self::Given => "given",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 impl std::str::FromStr for NamePart {
@@ -87,6 +98,37 @@ impl std::str::FromStr for NamePart {
             _ => Self::Unknown,
         })
     }
+}
+
+/// Whether a scouted name looks like a real name worth voting for: not empty,
+/// not a pronoun, no punctuation or spaces, no honorific suffix.
+pub fn is_acceptable(entry: &NameEntry) -> bool {
+    if entry.original.is_empty() || entry.english.is_empty() {
+        return false;
+    }
+    if BAD_ORIGINAL_REGEX.is_match(&entry.original)
+        || ORIGINAL_NAME_DENYLIST.contains(&entry.original.as_str())
+        || HONORIFIC_SUFFIX_REGEX.is_match(&entry.original)
+    {
+        return false;
+    }
+    if entry.english.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let english_lower = entry.english.to_lowercase();
+    !ENGLISH_HONORIFICS.iter().any(|h| english_lower.contains(h))
+}
+
+/// Replaces original names with their English renderings, longest names first
+/// so that overlapping names resolve to the most specific match.
+pub fn apply_names<'a>(text: &str, names: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let mut replacements: Vec<(&str, &str)> = names.into_iter().collect();
+    replacements.sort_by_key(|(original, _)| std::cmp::Reverse(original.len()));
+    let mut result = text.to_string();
+    for (original, english) in replacements {
+        result = result.replace(original, english);
+    }
+    result
 }
 
 /// A name entry for recording votes.
@@ -232,33 +274,7 @@ impl NameMappingStore {
     /// Record votes from a list of name entries.
     pub fn record_votes(&mut self, entries: &[NameEntry]) {
         for entry in entries {
-            // Validate entry
-            if entry.original.is_empty() || entry.english.is_empty() {
-                continue;
-            }
-
-            // Skip if original contains bad characters
-            if BAD_ORIGINAL_REGEX.is_match(&entry.original) {
-                continue;
-            }
-
-            // Skip if original is in denylist (e.g. pronouns)
-            if ORIGINAL_NAME_DENYLIST.contains(&entry.original.as_str()) {
-                continue;
-            }
-
-            // Skip if english contains whitespace
-            if entry.english.chars().any(|c| c.is_whitespace()) {
-                continue;
-            }
-
-            // Skip if original or english contains honorifics
-            if HONORIFIC_SUFFIX_REGEX.is_match(&entry.original) {
-                continue;
-            }
-
-            let english_lower = entry.english.to_lowercase();
-            if ENGLISH_HONORIFICS.iter().any(|h| english_lower.contains(h)) {
+            if !is_acceptable(entry) {
                 continue;
             }
 
@@ -267,11 +283,11 @@ impl NameMappingStore {
                 .data
                 .names
                 .entry(entry.original.clone())
-                .or_insert_with(|| NameInfo::new(entry.part.clone()));
+                .or_insert_with(|| NameInfo::new(entry.part));
 
             // Update part if we have a known part and current is unknown
             if name_info.part == NamePart::Unknown && entry.part != NamePart::Unknown {
-                name_info.part = entry.part.clone();
+                name_info.part = entry.part;
             }
 
             // Increment vote count
@@ -345,28 +361,14 @@ impl NameMappingStore {
     /// Apply name mappings to text, replacing Japanese names with English.
     /// Replaces longest matches first to handle overlapping names.
     pub fn apply_to_text(&self, text: &str) -> String {
-        // Build a list of (original, english) pairs, sorted by length descending
-        let mut replacements: Vec<(&str, &str)> = self
-            .data
-            .names
-            .iter()
-            .filter_map(|(original, info)| {
+        apply_names(
+            text,
+            self.data.names.iter().filter_map(|(original, info)| {
                 info.english
-                    .as_ref()
-                    .map(|english| (original.as_str(), english.as_str()))
-            })
-            .collect();
-
-        // Sort by length descending (longest first)
-        replacements.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
-
-        // Apply replacements
-        let mut result = text.to_string();
-        for (original, english) in replacements {
-            result = result.replace(original, english);
-        }
-
-        result
+                    .as_deref()
+                    .map(|english| (original.as_str(), english))
+            }),
+        )
     }
 
     /// Save the mapping to disk.

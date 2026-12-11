@@ -247,6 +247,12 @@ pub struct PathsConfig {
     /// Directory for name mapping cache.
     pub names_directory: Option<PathBuf>,
 
+    /// Library database. Defaults to `library.sqlite3` in the platform data directory.
+    pub library_path: Option<PathBuf>,
+
+    /// Also write each story as `.txt` files in `output_directory`.
+    pub write_text_files: bool,
+
     /// Command to open editor for reviewing name mappings.
     /// If not set, will try to auto-detect a suitable editor.
     /// Examples: "kate", "vim", "nano", "code", "notepad"
@@ -258,6 +264,8 @@ impl Default for PathsConfig {
         Self {
             output_directory: PathBuf::from("."),
             names_directory: None,
+            library_path: None,
+            write_text_files: true,
             editor_command: None,
         }
     }
@@ -373,6 +381,16 @@ impl Config {
         }
 
         Ok(())
+    }
+
+    /// Returns the library database path, using config or the platform data directory.
+    pub fn library_path(&self) -> Result<PathBuf, ConfigError> {
+        match &self.paths.library_path {
+            Some(path) => Ok(path.clone()),
+            None => dirs::data_dir()
+                .map(|dir| dir.join(APP_NAME).join("library.sqlite3"))
+                .ok_or(ConfigError::NoConfigDir),
+        }
     }
 
     /// Returns the effective names directory, using config or default.

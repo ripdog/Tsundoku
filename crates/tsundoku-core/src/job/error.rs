@@ -1,7 +1,8 @@
 //! Errors that end a job.
 
-use crate::error::{ConfigError, NameMappingError, ScraperError, TranslationError};
+use crate::error::{ConfigError, ScraperError, TranslationError};
 use thiserror::Error;
+use tsundoku_store::StoreError;
 
 /// Why a job stopped before finishing.
 #[derive(Debug, Error)]
@@ -36,14 +37,6 @@ pub enum JobError {
         #[source]
         source: ScraperError,
     },
-
-    /// Loading the novel's name mapping failed.
-    #[error("Failed to initialize name mapping store")]
-    NameMappingLoad(#[source] NameMappingError),
-
-    /// Saving the novel's name mapping failed.
-    #[error("Failed to save name mapping")]
-    NameMappingSave(#[source] NameMappingError),
 
     /// Name scouting a chapter failed.
     #[error("Failed to scout names for chapter {chapter}")]
@@ -87,6 +80,21 @@ pub enum JobError {
         /// Underlying I/O error.
         #[source]
         source: std::io::Error,
+    },
+
+    /// Reading or writing the library failed.
+    #[error("Library error")]
+    Library(#[from] StoreError),
+
+    /// The novel has a story folder from before the library existed, but has
+    /// not been imported, so its chapters would be downloaded and paid for again.
+    #[error(
+        "\"{folder}\" already holds this novel, but it is not in the library yet. \
+         Run `tsundoku import` first so existing chapters are not translated again."
+    )]
+    NotImported {
+        /// The existing story folder.
+        folder: String,
     },
 
     /// The job was cancelled.
