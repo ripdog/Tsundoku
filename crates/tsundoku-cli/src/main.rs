@@ -12,15 +12,15 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
-use tsundoku::config::Config;
-use tsundoku::console::{Console, Style};
-use tsundoku::name_mapping::NameMappingStore;
-use tsundoku::name_scout::{
+use tsundoku_core::config::Config;
+use tsundoku_core::console::{Console, Style};
+use tsundoku_core::name_mapping::NameMappingStore;
+use tsundoku_core::name_scout::{
     NameScout, NameScoutEvent, NameScoutProgress, NameScoutStatus, ScoutProgressInfo,
     build_chapter_payload,
 };
-use tsundoku::scrapers::{ChapterInfo, ChapterList, ScraperRegistry};
-use tsundoku::translator::{ProgressInfo, TranslationProgress, TranslationStage, Translator};
+use tsundoku_core::scrapers::{ChapterInfo, ChapterList, ScraperRegistry};
+use tsundoku_core::translator::{ProgressInfo, TranslationProgress, TranslationStage, Translator};
 
 const MAX_FILENAME_COMPONENT_BYTES: usize = 255;
 
@@ -96,8 +96,8 @@ struct ChapterData {
 /// Parameters for processing novels.
 struct ProcessParams<'a> {
     console: &'a Console,
-    scraper: &'a dyn tsundoku::scrapers::Scraper,
-    novel_info: &'a tsundoku::scrapers::NovelInfo,
+    scraper: &'a dyn tsundoku_core::scrapers::Scraper,
+    novel_info: &'a tsundoku_core::scrapers::NovelInfo,
     output_dir: &'a Path,
     translator: &'a Translator,
     name_scout: &'a NameScout,
@@ -950,7 +950,7 @@ async fn run_name_scout(
 struct ScoutedChapter {
     number: u32,
     total_names: usize,
-    name_chunks: Vec<Vec<tsundoku::name_mapping::NameEntry>>,
+    name_chunks: Vec<Vec<tsundoku_core::name_mapping::NameEntry>>,
 }
 
 async fn scout_chapter_job(

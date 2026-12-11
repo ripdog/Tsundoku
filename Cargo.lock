@@ -2245,13 +2245,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
-name = "tsundoku"
+name = "tsundoku-cli"
+version = "1.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clap_complete",
+ "dirs",
+ "futures",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tsundoku-core",
+ "which",
+]
+
+[[package]]
+name = "tsundoku-core"
 version = "1.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "clap",
- "clap_complete",
  "dirs",
  "futures",
  "regex",
@@ -2265,7 +2279,6 @@ dependencies = [
  "tokio",
  "toml",
  "url",
- "which",
 ]
 
 [[package]]

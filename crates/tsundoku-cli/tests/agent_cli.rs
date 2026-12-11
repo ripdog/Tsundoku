@@ -2,9 +2,9 @@
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Output};
-use tsundoku::agent_translation::{AgentChapter, TranslationJob};
-use tsundoku::config::PromptsConfig;
-use tsundoku::work_queue::WorkQueue;
+use tsundoku_core::agent_translation::{AgentChapter, TranslationJob};
+use tsundoku_core::config::PromptsConfig;
+use tsundoku_core::work_queue::WorkQueue;
 
 fn invoke(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tsundoku"))

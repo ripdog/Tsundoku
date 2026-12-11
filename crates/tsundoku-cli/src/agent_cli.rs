@@ -5,10 +5,10 @@ use clap::Subcommand;
 use serde_json::json;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tsundoku::agent_translation::{AgentChapter, TranslationJob};
-use tsundoku::config::Config;
-use tsundoku::scrapers::{ChapterList, ScraperRegistry, SourceLanguage};
-use tsundoku::work_queue::WorkQueue;
+use tsundoku_core::agent_translation::{AgentChapter, TranslationJob};
+use tsundoku_core::config::Config;
+use tsundoku_core::scrapers::{ChapterList, ScraperRegistry, SourceLanguage};
+use tsundoku_core::work_queue::WorkQueue;
 
 #[derive(Debug, Subcommand)]
 pub enum AgentCommand {

@@ -43,7 +43,7 @@ Requires Rust 1.92+ (edition 2024 support)
 git clone https://github.com/ripdog/Tsundoku.git
 cd Tsundoku
 cargo build --release
-cargo install --path .
+cargo install --path crates/tsundoku-cli
 ```
 
 ## Configuration
@@ -264,12 +264,12 @@ concurrent processes through SQLite transactions.
 
 ### Architecture
 
-- `src/work_queue.rs`: generic durable tasks with JSON payloads/results, dependencies,
+- `crates/tsundoku-core/src/work_queue.rs`: generic durable tasks with JSON payloads/results, dependencies,
   explicit claims, claim tokens, and transactional state changes. It contains no
   translation or LLM logic and can support name-scout tasks later.
-- `src/agent_translation.rs`: translation task generation, validation, sequential
+- `crates/tsundoku-core/src/agent_translation.rs`: translation task generation, validation, sequential
   context, and assembly of completed chapters.
-- `src/agent_cli.rs`: JSON command adapter, scraping/preparation, and file export.
+- `crates/tsundoku-cli/src/agent_cli.rs`: JSON command adapter, scraping/preparation, and file export.
 
 The existing URL-based API translation mode is unchanged. Agent-driven name
 scouting is not implemented yet.

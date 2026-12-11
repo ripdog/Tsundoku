@@ -61,20 +61,33 @@ fn download(novel_id: String, chapter: u32) { }
 - Re-export important types at crate root for convenience
 
 ```
-src/
-├── main.rs           # Entry point, CLI handling
-├── lib.rs            # Library root, re-exports
-├── config.rs         # Configuration types and loading
-├── console.rs        # Terminal output utilities
-├── error.rs          # Error types
-├── translator.rs     # Translation logic
-├── name_mapping.rs   # Name extraction and mapping
-└── scrapers/
-    ├── mod.rs        # Scraper trait and registry
-    ├── syosetu.rs
-    ├── kakuyomu.rs
-    └── pixiv.rs
+Cargo.toml                  # Workspace root: shared version, edition, dependency versions
+crates/
+├── tsundoku-core/          # Library: no CLI concerns
+│   └── src/
+│       ├── lib.rs          # Library root, re-exports
+│       ├── config.rs       # Configuration types and loading
+│       ├── console.rs      # Terminal output utilities (to be removed from core; see docs/ROADMAP.md)
+│       ├── error.rs        # Error types
+│       ├── translator.rs   # Translation logic
+│       ├── name_mapping.rs # Name extraction and mapping
+│       ├── name_scout.rs   # LLM name extraction
+│       ├── work_queue.rs   # Durable SQLite task queue
+│       └── scrapers/
+│           ├── mod.rs      # Scraper trait and registry
+│           ├── syosetu.rs
+│           ├── kakuyomu.rs
+│           ├── pixiv.rs
+│           └── novelpia.rs
+└── tsundoku-cli/           # `tsundoku` binary
+    ├── src/
+    │   ├── main.rs         # Entry point, CLI handling
+    │   └── agent_cli.rs    # `agent` subcommands
+    └── tests/              # Integration tests that run the binary
 ```
+
+New dependencies go in `[workspace.dependencies]` in the root `Cargo.toml`, and crates
+opt in with `name.workspace = true`.
 
 ### Testing Strategy
 
