@@ -8,9 +8,11 @@ edition = "2024"
 
 [workspace.dependencies]
 tsundoku-core = { path = "crates/tsundoku-core" }
+tsundoku-store = { path = "crates/tsundoku-store" }
 
 anyhow = "1.0.100"
 async-trait = "0.1.89"
+blake3 = "1.8.9"
 clap = { version = "4.5.54", features = ["derive"] }
 clap_complete = "4.5.61"
 dirs = "6.0.0"
@@ -26,6 +28,7 @@ thiserror = "2.0.17"
 tokio = { version = "1.49.0", features = ["rt-multi-thread", "macros", "time", "fs", "sync"] }
 toml = "0.9.10"
 url = "2.5.7"
+uuid = { version = "1.29.3", features = ["v4"] }
 which = "8.0.0"
 
 # Test-only
