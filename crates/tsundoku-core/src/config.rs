@@ -105,6 +105,11 @@ pub struct TranslationConfig {
 
     /// Number of chapters to translate concurrently.
     pub workers: usize,
+
+    /// Number source paragraphs so translations can be aligned paragraph by
+    /// paragraph. Turn off for models that handle the markers badly; alignment
+    /// then falls back to whole chunks.
+    pub paragraph_markers: bool,
 }
 
 impl Default for TranslationConfig {
@@ -115,6 +120,7 @@ impl Default for TranslationConfig {
             delay_between_requests_sec: 1.0,
             history_length: 5,
             workers: 1,
+            paragraph_markers: true,
         }
     }
 }

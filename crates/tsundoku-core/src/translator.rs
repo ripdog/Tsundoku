@@ -7,10 +7,12 @@ use crate::config::{ApiConfig, TranslationConfig};
 use crate::error::TranslationError;
 use crate::progress::Reporter;
 use futures::StreamExt;
+use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+use tsundoku_store::{BlobHash, Segment};
 
 /// Refusal phrases that indicate the model declined to translate.
 static REFUSAL_PHRASES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
@@ -24,6 +26,151 @@ static REFUSAL_PHRASES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "i do not have the ability",
     ]
 });
+
+/// Matches a paragraph marker such as `⟪12⟫`, with one following space.
+static MARKER_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"⟪(\d+)⟫ ?").expect("Invalid MARKER_REGEX"));
+
+/// Appended to the content prompt when paragraph markers are enabled.
+const MARKER_INSTRUCTIONS: &str = "\n\nEach source paragraph starts with a numbered marker such as ⟪12⟫. \
+Start each translated paragraph with the same marker. Keep every marker exactly once and in the same order; \
+do not add, merge, split or renumber markers.";
+
+/// Translated paragraphs and their alignment with the source.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TranslatedText {
+    /// Translated paragraphs, markers removed.
+    pub paragraphs: Vec<String>,
+    /// Which source lines each run of translated paragraphs renders.
+    pub alignment: Vec<Segment>,
+}
+
+impl TranslatedText {
+    /// Adds one translated paragraph per source unit, aligned 1:1.
+    fn push_paragraphs(&mut self, units: &[(usize, &str)], texts: Vec<String>) {
+        for ((index, _), text) in units.iter().zip(texts) {
+            let target = self.paragraphs.len() as u32;
+            self.paragraphs.push(text);
+            self.alignment.push(Segment {
+                source: *index as u32..*index as u32 + 1,
+                target: target..target + 1,
+            });
+        }
+    }
+
+    /// Adds a chunk's translated paragraphs, aligned to the chunk as a whole.
+    fn push_chunk(&mut self, units: &[(usize, &str)], texts: Vec<String>) {
+        let (Some((first, _)), Some((last, _))) = (units.first(), units.last()) else {
+            return;
+        };
+        let start = self.paragraphs.len() as u32;
+        self.paragraphs.extend(texts);
+        self.alignment.push(Segment {
+            source: *first as u32..*last as u32 + 1,
+            target: start..self.paragraphs.len() as u32,
+        });
+    }
+}
+
+/// Splits text into lines, tolerating `\r\n`.
+fn split_lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+/// Groups `(line index, line)` units into chunks of at most `chunk_size` bytes
+/// as sent (a single oversized line becomes its own chunk).
+fn chunk_units<'a>(
+    units: &[(usize, &'a str)],
+    chunk_size: usize,
+    markers: bool,
+) -> Vec<Vec<(usize, &'a str)>> {
+    let mut chunks = Vec::new();
+    let mut current: Vec<(usize, &str)> = Vec::new();
+    let mut current_size = 0;
+    for &(index, line) in units {
+        let marker = if markers {
+            format!("⟪{}⟫ ", index + 1).len()
+        } else {
+            0
+        };
+        let size = line.len() + marker + usize::from(!current.is_empty());
+        if current_size + size > chunk_size && !current.is_empty() {
+            chunks.push(std::mem::take(&mut current));
+            current_size = 0;
+        }
+        current_size += if current.is_empty() {
+            line.len() + marker
+        } else {
+            size
+        };
+        current.push((index, line));
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+/// The text sent for a chunk: one line per unit, numbered when using markers.
+fn format_chunk(units: &[(usize, &str)], markers: bool) -> String {
+    units
+        .iter()
+        .map(|(index, line)| {
+            if markers {
+                format!("⟪{}⟫ {}", index + 1, line)
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Splits a marked translation into one text per unit. Returns `None` unless
+/// exactly the expected markers appear, in order, with nothing before the first.
+fn parse_marked(translated: &str, units: &[(usize, &str)]) -> Option<Vec<String>> {
+    let markers: Vec<_> = MARKER_REGEX.captures_iter(translated).collect();
+    if markers.len() != units.len() {
+        return None;
+    }
+    let first = markers.first()?.get(0)?;
+    if !translated[..first.start()].trim().is_empty() {
+        return None;
+    }
+
+    let mut texts = Vec::with_capacity(units.len());
+    for (i, (captures, (index, _))) in markers.iter().zip(units).enumerate() {
+        let number: usize = captures.get(1)?.as_str().parse().ok()?;
+        if number != index + 1 {
+            return None;
+        }
+        let start = captures.get(0)?.end();
+        let end = markers
+            .get(i + 1)
+            .and_then(|next| next.get(0))
+            .map_or(translated.len(), |next| next.start());
+        texts.push(translated[start..end].trim().to_string());
+    }
+    Some(texts)
+}
+
+/// Removes every paragraph marker from text.
+fn strip_markers(text: &str) -> String {
+    MARKER_REGEX.replace_all(text, "").into_owned()
+}
+
+/// Translated paragraphs from output without usable markers: non-empty lines,
+/// with any stray markers removed.
+fn unmarked_paragraphs(translated: &str) -> Vec<String> {
+    strip_markers(translated)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
 
 /// Where to report progress for one translation call.
 #[derive(Debug, Clone)]
@@ -236,136 +383,166 @@ impl Translator {
             self.translate_single_chunk(text, &mut history, position)
                 .await
         } else {
-            // Content translation: chunk and translate with history
-            let chunks = self.split_text_into_chunks(text);
-            let total_chunks = chunks.len() as u32;
-            let mut results = Vec::new();
-            let mut history = vec![Message {
-                role: "system".to_string(),
-                content: self.content_prompt.clone(),
-            }];
-
-            for (i, chunk) in chunks.iter().enumerate() {
-                let chunk_num = (i + 1) as u32;
-                let position = progress.map(|info| ChunkProgress {
-                    info,
-                    chunk: chunk_num,
-                    total_chunks,
-                });
-
-                // Report "Preparing" status before starting each chunk after the first
-                if i > 0 {
-                    report(position, 0, Duration::ZERO, TranslationStage::Preparing);
-                }
-
-                // Retry loop for this chunk
-                let mut attempt = 0;
-                let mut last_error: Option<TranslationError> = None;
-
-                while attempt < self.translation_config.retries {
-                    let translation_result = self
-                        .translate_single_chunk(chunk, &mut history, position)
-                        .await;
-
-                    match translation_result {
-                        Ok(translated) => {
-                            results.push(translated);
-                            last_error = None;
-                            break;
-                        }
-                        Err(e) => {
-                            if matches!(e, TranslationError::Refused(_)) {
-                                history.truncate(1);
-                                notify(
-                                    position,
-                                    false,
-                                    "Model refused translation; cleared conversation history before retry."
-                                        .to_string(),
-                                );
-                            }
-                            attempt += 1;
-                            if attempt < self.translation_config.retries {
-                                // Exponential backoff
-                                let delay = Duration::from_secs(2u64.pow(attempt));
-                                notify(
-                                    position,
-                                    false,
-                                    format!(
-                                        "Translation failed ({}), retrying in {:?} (attempt {}/{})",
-                                        e,
-                                        delay,
-                                        attempt + 1,
-                                        self.translation_config.retries
-                                    ),
-                                );
-                                tokio::time::sleep(delay).await;
-                            }
-                            last_error = Some(e);
-                        }
-                    }
-                }
-
-                if let Some(e) = last_error {
-                    notify(
-                        position,
-                        true,
-                        format!("Translation failed after all retries: {}", e),
-                    );
-
-                    if matches!(e, TranslationError::Refused(_)) {
-                        results.push(format!("[TRANSLATION FAILED]\n{}", chunk));
-                        continue;
-                    }
-
-                    return Err(TranslationError::RetriesExhausted {
-                        attempts: self.translation_config.retries,
-                    });
-                }
-            }
-
-            Ok(results.join("\n\n"))
+            let paragraphs = split_lines(text);
+            let translated = self.translate_content(&paragraphs, progress).await?;
+            Ok(translated.paragraphs.join("\n\n"))
         }
     }
 
-    /// Split text into chunks that fit within the configured size limit.
-    fn split_text_into_chunks(&self, text: &str) -> Vec<String> {
-        let chunk_size = self.translation_config.chunk_size_chars;
+    /// Translates a chapter's paragraphs (its lines), returning translated
+    /// paragraphs and how they align with the source.
+    ///
+    /// Non-empty source lines are grouped into chunks sent with conversation
+    /// history. With paragraph markers enabled, each line is numbered and the
+    /// model is asked to keep the numbers, giving paragraph-level alignment;
+    /// if it drops or reorders any, that chunk falls back to chunk-level
+    /// alignment. Refused chunks are kept untranslated, marked as failed.
+    pub async fn translate_content(
+        &self,
+        paragraphs: &[&str],
+        progress: Option<&ProgressInfo>,
+    ) -> Result<TranslatedText, TranslationError> {
+        let markers = self.translation_config.paragraph_markers;
+        let units: Vec<(usize, &str)> = paragraphs
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+            .map(|(index, line)| (index, *line))
+            .collect();
+        let chunks = chunk_units(&units, self.translation_config.chunk_size_chars, markers);
+        let total_chunks = chunks.len() as u32;
 
-        // Phase 1: Line-based chunking
-        let chunks = crate::utils::split_text_into_line_chunks(text, chunk_size);
+        let mut output = TranslatedText::default();
+        let mut history = vec![Message {
+            role: "system".to_string(),
+            content: self.content_system_prompt(),
+        }];
 
-        // Phase 2: Word-based splitting for oversized chunks
-        let mut final_chunks: Vec<String> = Vec::new();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let position = progress.map(|info| ChunkProgress {
+                info,
+                chunk: (i + 1) as u32,
+                total_chunks,
+            });
 
-        for chunk in chunks {
-            if chunk.len() <= chunk_size {
-                final_chunks.push(chunk);
-            } else {
-                // Split by whitespace (for Japanese, this mainly handles mixed content)
-                let words: Vec<&str> = chunk.split_whitespace().collect();
-                let mut current_chunk: Vec<&str> = Vec::new();
-                let mut current_size: usize = 0;
+            // Report "Preparing" status before starting each chunk after the first
+            if i > 0 {
+                report(position, 0, Duration::ZERO, TranslationStage::Preparing);
+            }
 
-                for word in words {
-                    let word_size = word.len() + if current_chunk.is_empty() { 0 } else { 1 };
-
-                    if current_size + word_size > chunk_size && !current_chunk.is_empty() {
-                        final_chunks.push(current_chunk.join(" "));
-                        current_chunk = vec![word];
-                        current_size = word.len();
+            let input = format_chunk(chunk, markers);
+            match self
+                .translate_chunk_with_retries(&input, &mut history, position)
+                .await
+            {
+                Ok(translated) => {
+                    let marked = if markers {
+                        parse_marked(&translated, chunk)
                     } else {
-                        current_chunk.push(word);
-                        current_size += word_size;
+                        None
+                    };
+                    match marked {
+                        Some(texts) => output.push_paragraphs(chunk, texts),
+                        None => {
+                            if markers {
+                                notify(
+                                    position,
+                                    false,
+                                    "Model did not keep paragraph markers; this chunk is aligned as a whole."
+                                        .to_string(),
+                                );
+                            }
+                            output.push_chunk(chunk, unmarked_paragraphs(&translated));
+                        }
                     }
                 }
-
-                if !current_chunk.is_empty() {
-                    final_chunks.push(current_chunk.join(" "));
+                Err(TranslationError::Refused(_)) => {
+                    let mut failed = vec!["[TRANSLATION FAILED]".to_string()];
+                    failed.extend(chunk.iter().map(|(_, line)| line.to_string()));
+                    output.push_chunk(chunk, failed);
                 }
+                Err(error) => return Err(error),
             }
         }
 
-        final_chunks
+        Ok(output)
+    }
+
+    /// The content system prompt, with marker instructions when enabled.
+    fn content_system_prompt(&self) -> String {
+        if self.translation_config.paragraph_markers {
+            format!("{}{}", self.content_prompt, MARKER_INSTRUCTIONS)
+        } else {
+            self.content_prompt.clone()
+        }
+    }
+
+    /// Model used for translation.
+    pub fn model(&self) -> &str {
+        &self.api_config.model
+    }
+
+    /// Fingerprint of the prompts and marker setting, to tell translations made
+    /// with different instructions apart.
+    pub fn prompt_hash(&self) -> String {
+        let fingerprint = format!("{}\u{0}{}", self.title_prompt, self.content_system_prompt());
+        BlobHash::of(fingerprint.as_bytes()).to_string()
+    }
+
+    /// Translates one chunk, retrying failures with exponential backoff.
+    ///
+    /// A refusal clears the conversation history before retrying. Returns the
+    /// last refusal if every attempt was refused, or `RetriesExhausted` for
+    /// other failures.
+    async fn translate_chunk_with_retries(
+        &self,
+        input: &str,
+        history: &mut Vec<Message>,
+        position: Option<ChunkProgress<'_>>,
+    ) -> Result<String, TranslationError> {
+        let retries = self.translation_config.retries.max(1);
+        let mut attempt = 0;
+        loop {
+            let error = match self.translate_single_chunk(input, history, position).await {
+                Ok(translated) => return Ok(translated),
+                Err(error) => error,
+            };
+            if matches!(error, TranslationError::Refused(_)) {
+                history.truncate(1);
+                notify(
+                    position,
+                    false,
+                    "Model refused translation; cleared conversation history before retry."
+                        .to_string(),
+                );
+            }
+            attempt += 1;
+            if attempt >= retries {
+                notify(
+                    position,
+                    true,
+                    format!("Translation failed after all retries: {}", error),
+                );
+                return Err(match error {
+                    TranslationError::Refused(reason) => TranslationError::Refused(reason),
+                    _ => TranslationError::RetriesExhausted { attempts: retries },
+                });
+            }
+            // Exponential backoff
+            let delay = Duration::from_secs(2u64.pow(attempt));
+            notify(
+                position,
+                false,
+                format!(
+                    "Translation failed ({}), retrying in {:?} (attempt {}/{})",
+                    error,
+                    delay,
+                    attempt + 1,
+                    retries
+                ),
+            );
+            tokio::time::sleep(delay).await;
+        }
     }
 
     /// Translate a single chunk of text.
@@ -479,8 +656,8 @@ impl Translator {
             return Err(TranslationError::Refused("Empty response".to_string()));
         }
 
-        // Check for refusal phrases
-        let lower = trimmed.to_lowercase();
+        // Check for refusal phrases, ignoring any paragraph markers
+        let lower = strip_markers(&trimmed).trim().to_lowercase();
         for phrase in REFUSAL_PHRASES.iter() {
             if lower.starts_with(phrase) {
                 return Err(TranslationError::Refused(format!(
@@ -586,41 +763,79 @@ pub async fn translate_text(
 mod tests {
     use super::*;
 
-    fn make_translator() -> Translator {
-        Translator::new(
-            ApiConfig::default(),
-            TranslationConfig::default(),
-            "Translate this title".to_string(),
-            "Translate this content".to_string(),
-        )
+    fn units<'a>(lines: &[(usize, &'a str)]) -> Vec<(usize, &'a str)> {
+        lines.to_vec()
     }
 
     #[test]
-    fn test_split_text_simple() {
-        let translator = make_translator();
-        let text = "Line 1\nLine 2\nLine 3";
-        let chunks = translator.split_text_into_chunks(text);
-        assert_eq!(chunks.len(), 1);
-        assert_eq!(chunks[0], text);
+    fn chunks_respect_size_and_keep_oversized_lines_whole() {
+        let lines = units(&[
+            (0, "aaaa"),
+            (2, "bbbb"),
+            (3, "cccccccccccccccccccc"),
+            (5, "dd"),
+        ]);
+        let chunks = chunk_units(&lines, 10, false);
+        let indices: Vec<Vec<usize>> = chunks
+            .iter()
+            .map(|chunk| chunk.iter().map(|(index, _)| *index).collect())
+            .collect();
+        assert_eq!(indices, vec![vec![0, 2], vec![3], vec![5]]);
     }
 
     #[test]
-    fn test_split_text_by_lines() {
-        let config = TranslationConfig {
-            chunk_size_chars: 20,
-            ..Default::default()
-        };
+    fn marked_chunks_number_lines_from_one() {
+        let lines = units(&[(0, "一"), (4, "二")]);
+        assert_eq!(format_chunk(&lines, true), "⟪1⟫ 一\n⟪5⟫ 二");
+        assert_eq!(format_chunk(&lines, false), "一\n二");
+    }
 
-        let translator =
-            Translator::new(ApiConfig::default(), config, String::new(), String::new());
+    #[test]
+    fn parse_marked_splits_text_between_expected_markers() {
+        let lines = units(&[(0, "一"), (4, "二")]);
+        let texts = parse_marked("⟪1⟫ One.\n\n⟪5⟫ Two,\nstill two.\n", &lines).unwrap();
+        assert_eq!(texts, vec!["One.", "Two,\nstill two."]);
+    }
 
-        let text = "Line one here\nLine two here\nLine three here";
-        let chunks = translator.split_text_into_chunks(text);
-        assert!(chunks.len() > 1);
-        for chunk in &chunks {
-            // Each chunk should be at most chunk_size_chars (approximately, due to line boundaries)
-            assert!(chunk.len() <= 30); // Allow some leeway for line-based splitting
-        }
+    #[test]
+    fn parse_marked_rejects_missing_reordered_or_prefixed_markers() {
+        let lines = units(&[(0, "一"), (4, "二")]);
+        assert!(parse_marked("⟪1⟫ One. Two.", &lines).is_none());
+        assert!(parse_marked("⟪5⟫ Two. ⟪1⟫ One.", &lines).is_none());
+        assert!(parse_marked("Sure! ⟪1⟫ One. ⟪5⟫ Two.", &lines).is_none());
+        assert!(parse_marked("⟪1⟫ One. ⟪2⟫ Two.", &lines).is_none());
+    }
+
+    #[test]
+    fn alignment_tracks_paragraph_and_chunk_segments() {
+        let mut text = TranslatedText::default();
+        text.push_paragraphs(
+            &units(&[(0, "一"), (2, "二")]),
+            vec!["One".into(), "Two".into()],
+        );
+        text.push_chunk(
+            &units(&[(4, "三"), (5, "四")]),
+            vec!["Three and".into(), "four".into(), "extra".into()],
+        );
+        assert_eq!(text.paragraphs.len(), 5);
+        assert_eq!(
+            text.alignment,
+            vec![
+                Segment {
+                    source: 0..1,
+                    target: 0..1
+                },
+                Segment {
+                    source: 2..3,
+                    target: 1..2
+                },
+                Segment {
+                    source: 4..6,
+                    target: 2..5
+                },
+            ]
+        );
+        assert_eq!(unmarked_paragraphs("⟪3⟫ A\n\nB ⟪4⟫ C"), vec!["A", "B C"]);
     }
 
     #[test]
