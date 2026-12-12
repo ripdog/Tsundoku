@@ -5,6 +5,7 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,9 +35,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -99,6 +106,7 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
     val values = remember { mutableStateMapOf<String, String>() }
     var separateScout by remember { mutableStateOf(false) }
     var dirty by remember { mutableStateOf(false) }
+    var lockDialog by remember { mutableStateOf<LockDialog?>(null) }
     val (scope, snackbar) = rememberActions()
 
     fun fill(settings: JsonObject) {
@@ -171,6 +179,8 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
                 Heading("This device", "Not shared.")
                 deviceFields.forEach { FieldInput(it, values) { dirty = true } }
 
+                AppLockSettings(onDialog = { lockDialog = it })
+
                 Heading("Site logins", "Some Pixiv and Novelpia novels need you to be logged in. The login is shared with your other devices.")
                 LoginSite.entries.forEach { site ->
                     ListItem(
@@ -186,6 +196,12 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+    lockDialog?.let { kind ->
+        LockPasswordDialog(kind) { done ->
+            lockDialog = null
+            done?.let { scope.launch { snackbar.showSnackbar(it) } }
         }
     }
 }
@@ -221,6 +237,148 @@ private fun FieldInput(field: Field, values: MutableMap<String, String>, onChang
             },
         ),
         modifier = Modifier.fillMaxWidth().widthIn(max = 640.dp),
+    )
+}
+
+/** What a password dialog for the app lock is for. */
+private enum class LockDialog { Set, Change, TurnOff }
+
+/** The app lock's settings: this device's own, and saved as soon as they change. */
+@Composable
+private fun AppLockSettings(onDialog: (LockDialog) -> Unit) {
+    val context = LocalContext.current
+    val biometricsAvailable = remember { AppLock.biometricsAvailable(context) }
+    var timeoutMenu by remember { mutableStateOf(false) }
+    Heading("App lock", "This device only. Asks for a password to open Tsundoku, or to come back to it.")
+    Toggle("Lock with a password", AppLock.enabled) { on ->
+        onDialog(if (on) LockDialog.Set else LockDialog.TurnOff)
+    }
+    if (!AppLock.enabled) return
+    Toggle("Unlock with fingerprint or face", AppLock.biometrics, enabled = biometricsAvailable) {
+        AppLock.setBiometrics(it)
+    }
+    if (!biometricsAvailable) {
+        Text(
+            "No fingerprint or face is set up on this device.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Box {
+        ListItem(
+            modifier = Modifier.clickable { timeoutMenu = true },
+            headlineContent = { Text("Lock when away") },
+            supportingContent = {
+                Text(AppLock.timeouts.firstOrNull { it.first == AppLock.timeoutMs }?.second ?: "After ${AppLock.timeoutMs / 1000} seconds")
+            },
+        )
+        DropdownMenu(expanded = timeoutMenu, onDismissRequest = { timeoutMenu = false }) {
+            AppLock.timeouts.forEach { (ms, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { AppLock.setTimeout(ms); timeoutMenu = false })
+            }
+        }
+    }
+    ListItem(
+        modifier = Modifier.clickable { onDialog(LockDialog.Change) },
+        headlineContent = { Text("Change the password") },
+    )
+}
+
+/** Sets, changes or turns off the app lock's password. [onClose] gets what to tell, if it was done. */
+@Composable
+private fun LockPasswordDialog(kind: LockDialog, onClose: (done: String?) -> Unit) {
+    var current by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var working by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val needsCurrent = kind != LockDialog.Set
+    val needsNew = kind != LockDialog.TurnOff
+
+    fun confirm() {
+        if (working) return
+        error = when {
+            needsCurrent && current.isEmpty() -> "Enter the current password"
+            needsNew && new.isEmpty() -> "Enter a password"
+            needsNew && new != repeat -> "The passwords don't match"
+            else -> null
+        }
+        if (error != null) return
+        working = true
+        scope.launch {
+            val done = when (kind) {
+                LockDialog.Set -> {
+                    AppLock.setPassword(new)
+                    true
+                }
+                LockDialog.Change -> AppLock.matches(current).also { if (it) AppLock.setPassword(new) }
+                LockDialog.TurnOff -> AppLock.disable(current)
+            }
+            working = false
+            if (!done) {
+                error = "Wrong password"
+                return@launch
+            }
+            onClose(
+                when (kind) {
+                    LockDialog.Set -> "Tsundoku will ask for this password"
+                    LockDialog.Change -> "Password changed"
+                    LockDialog.TurnOff -> "App lock turned off"
+                },
+            )
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!working) onClose(null) },
+        title = {
+            Text(
+                when (kind) {
+                    LockDialog.Set -> "Set a password"
+                    LockDialog.Change -> "Change the password"
+                    LockDialog.TurnOff -> "Turn off the app lock"
+                },
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (kind == LockDialog.Set) {
+                    Text(
+                        "If you forget it, the only way back in is to clear Tsundoku's storage in " +
+                            "Android's settings, which removes everything it keeps on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (needsCurrent) {
+                    PasswordField(
+                        current,
+                        { current = it; error = null },
+                        "Current password",
+                        imeAction = if (needsNew) ImeAction.Next else ImeAction.Done,
+                        onDone = ::confirm,
+                    )
+                }
+                if (needsNew) {
+                    PasswordField(
+                        new,
+                        { new = it; error = null },
+                        if (needsCurrent) "New password" else "Password",
+                        imeAction = ImeAction.Next,
+                    )
+                    PasswordField(repeat, { repeat = it; error = null }, "Repeat it", onDone = ::confirm)
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !working, onClick = ::confirm) {
+                Text(if (kind == LockDialog.TurnOff) "Turn off" else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !working, onClick = { onClose(null) }) { Text("Cancel") }
+        },
     )
 }
 

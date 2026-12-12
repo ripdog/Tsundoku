@@ -1,21 +1,26 @@
 package nz.tsundoku.app
 
 import android.content.Context
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,10 +43,10 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.TopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,11 +56,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -64,6 +77,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -103,6 +117,100 @@ private suspend fun LazyListState.scrollToRow(row: Int, fraction: Float) {
     scrollToItem(index, (size * fraction).toInt())
 }
 
+/** How far the reader scrolls back up, in one go, before the top bar comes back. */
+private val REVEAL_AFTER = 120.dp
+
+/**
+ * The reader's top bar, which scrolls off the top while reading down. Scrolling back up
+ * moves through the text first, and only past [revealAfterPx] in one gesture (or at the top
+ * of the chapter) does the bar scroll back in, so a jitter or a short look back leaves it
+ * hidden. It moves with the text, and settles fully shown or hidden when the finger lifts.
+ */
+@Stable
+private class HidingBar(private val revealAfterPx: Float, private val canScroll: () -> Boolean) {
+    /** The bar's full height, set when it is measured. */
+    var heightPx = 0f
+
+    /** How far the bar has scrolled off the top: 0 is shown, -[heightPx] hidden. */
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    val hidden: Boolean get() = heightPx > 0f && offset <= -heightPx
+
+    /** Scrolled up so far in this gesture, since it last went down. */
+    private var upward = 0f
+
+    /** The bar last moved because the reader went back up past the threshold. */
+    private var revealing = false
+
+    /** Counts scrolls, so a settling animation stops once a new gesture moves the bar. */
+    private var scrolls = 0
+
+    /** Moves the bar by [dy] (negative hides it); returns how far it actually moved. */
+    private fun move(dy: Float): Float {
+        val before = offset
+        offset = (offset + dy).coerceIn(-heightPx, 0f)
+        return offset - before
+    }
+
+    val connection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            scrolls++
+            if (!canScroll()) return Offset.Zero
+            val dy = available.y
+            if (dy < 0f) {
+                // Reading on: the bar goes first, then the text.
+                upward = 0f
+                revealing = false
+                return Offset(0f, move(dy))
+            }
+            if (dy > 0f && offset < 0f) {
+                // Going back: only what is past the threshold moves the bar.
+                val past = (upward + dy - revealAfterPx).coerceAtLeast(0f) - (upward - revealAfterPx).coerceAtLeast(0f)
+                upward += dy
+                if (past > 0f) {
+                    revealing = true
+                    return Offset(0f, move(past))
+                }
+            }
+            return Offset.Zero
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            // At the top of the chapter there is no text left to go back through.
+            if (available.y > 0f && offset < 0f) {
+                revealing = true
+                return Offset(0f, move(available.y))
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            upward = 0f
+            val target = if (revealing || offset > -heightPx / 2) 0f else -heightPx
+            revealing = false
+            if (heightPx > 0f && offset != target) {
+                val at = scrolls
+                animate(offset, target, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ ->
+                    if (scrolls == at) offset = value
+                }
+            }
+            return Velocity.Zero
+        }
+    }
+}
+
+/** Lays [content] out at its full height, showing what of it [bar] hasn't scrolled off the top. */
+@Composable
+private fun SlidingBar(bar: HidingBar, content: @Composable () -> Unit) {
+    Layout(content, Modifier.clipToBounds()) { measurables, constraints ->
+        val placeable = measurables.first().measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+        bar.heightPx = placeable.height.toFloat()
+        val shown = (placeable.height + bar.offset).roundToInt().coerceIn(0, placeable.height)
+        layout(placeable.width, shown) { placeable.place(0, shown - placeable.height) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: Int) {
@@ -122,20 +230,20 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
     var menu by remember { mutableStateOf(false) }
     var translationsMenu by remember { mutableStateOf(false) }
     var positioned by remember(key, number) { mutableStateOf(false) }
-    // The top bar slides away while reading down and comes back on any scroll up;
+    // The top bar scrolls away while reading down and back in after a deliberate scroll up;
     // each chapter opens with it showing.
-    val barState = remember(key, number) { TopAppBarState(-Float.MAX_VALUE, 0f, 0f) }
-    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(
-        state = barState,
-        canScroll = { list.canScrollForward || list.canScrollBackward },
-    )
+    val revealAfter = with(LocalDensity.current) { REVEAL_AFTER.toPx() }
+    val bar = remember(key, number, revealAfter) {
+        HidingBar(revealAfter) { list.canScrollForward || list.canScrollBackward }
+    }
+    val barColors = TopAppBarDefaults.topAppBarColors()
     // The status bar goes and comes back with it (a swipe from the top edge shows it
     // for a moment), and always comes back on leaving the reader.
     val windowView = LocalView.current
     val systemBars = remember(windowView) {
         context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, windowView) }
     }
-    val barHidden by remember(barState) { derivedStateOf { barState.collapsedFraction >= 1f } }
+    val barHidden by remember(bar) { derivedStateOf { bar.hidden } }
     DisposableEffect(systemBars) {
         systemBars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         onDispose { systemBars?.show(WindowInsetsCompat.Type.statusBars()) }
@@ -184,76 +292,80 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(bar.connection),
         topBar = {
-            TopAppBar(
-                scrollBehavior = bar,
-                // Only the status bar's height on top, not a camera cutout's, so that with
-                // both bars hidden the text reaches the top of the screen.
-                windowInsets = WindowInsets.statusBars
-                    .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                navigationIcon = { BackButton { navigator.back() } },
-                title = {
-                    Column {
-                        Text(
-                            view?.let { if (original) it.title else it.translatedTitle ?: it.title } ?: "",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            view?.let { "${it.novelTitle} · chapter ${it.number}" } ?: "",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    if (view != null && view.paragraphs.isNotEmpty()) {
-                        IconButton(onClick = ::flip) {
-                            Icon(
-                                Icons.Outlined.Translate,
-                                contentDescription = if (original) "Show translation" else "Show original",
-                            )
-                        }
-                    }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Larger text") }, onClick = { prefs.fontSize(prefs.fontSize + 2) })
-                        DropdownMenuItem(text = { Text("Smaller text") }, onClick = { prefs.fontSize(prefs.fontSize - 2) })
-                        DropdownMenuItem(
-                            text = { Text(if (prefs.serif) "Sans-serif font" else "Serif font") },
-                            onClick = { prefs.serif(!prefs.serif) },
-                        )
-                        if ((view?.translations?.size ?: 0) > 1) {
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Other translations…") },
-                                onClick = { menu = false; translationsMenu = true },
-                            )
-                        }
-                    }
-                    DropdownMenu(expanded = translationsMenu, onDismissRequest = { translationsMenu = false }) {
-                        view?.translations?.forEach { option ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        (if (option.shown) "✓ " else "") + option.model + " · " +
-                                            DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(option.createdMs)),
+            // Only the status bar's height on top, not a camera cutout's, so that with both
+            // bars hidden the text reaches the top of the screen. The bar slides out from
+            // under the status bar rather than squeezing.
+            Column(Modifier.background(barColors.containerColor)) {
+                Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+                SlidingBar(bar) {
+                    TopAppBar(
+                        colors = barColors,
+                        windowInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                        navigationIcon = { BackButton { navigator.back() } },
+                        title = {
+                            Column {
+                                Text(
+                                    view?.let { if (original) it.title else it.translatedTitle ?: it.title } ?: "",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    view?.let { "${it.novelTitle} · chapter ${it.number}" } ?: "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        actions = {
+                            if (view != null && view.paragraphs.isNotEmpty()) {
+                                IconButton(onClick = ::flip) {
+                                    Icon(
+                                        Icons.Outlined.Translate,
+                                        contentDescription = if (original) "Show translation" else "Show original",
                                     )
-                                },
-                                onClick = {
-                                    translationsMenu = false
-                                    scope.act(snackbar, then = { translationId = option.id }) {
-                                        backend.perform { preferTranslation(key, number.toUInt(), option.id) }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                },
-            )
+                                }
+                            }
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Larger text") }, onClick = { prefs.fontSize(prefs.fontSize + 2) })
+                                DropdownMenuItem(text = { Text("Smaller text") }, onClick = { prefs.fontSize(prefs.fontSize - 2) })
+                                DropdownMenuItem(
+                                    text = { Text(if (prefs.serif) "Sans-serif font" else "Serif font") },
+                                    onClick = { prefs.serif(!prefs.serif) },
+                                )
+                                if ((view?.translations?.size ?: 0) > 1) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Other translations…") },
+                                        onClick = { menu = false; translationsMenu = true },
+                                    )
+                                }
+                            }
+                            DropdownMenu(expanded = translationsMenu, onDismissRequest = { translationsMenu = false }) {
+                                view?.translations?.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                (if (option.shown) "✓ " else "") + option.model + " · " +
+                                                    DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(option.createdMs)),
+                                            )
+                                        },
+                                        onClick = {
+                                            translationsMenu = false
+                                            scope.act(snackbar, then = { translationId = option.id }) {
+                                                backend.perform { preferTranslation(key, number.toUInt(), option.id) }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+            }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->

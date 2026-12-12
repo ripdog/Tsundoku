@@ -71,6 +71,10 @@ browser or file manager when asked). Updates install over it. To build it yourse
 under Sync (see [Syncing Between Devices](#syncing-between-devices)). Sign in to Pixiv or
 Novelpia under Settings → Site logins.
 
+Settings → App lock sets a password the app asks for when it is opened, or comes back after
+being away longer than the time you choose (immediately up to an hour); a fingerprint or face
+can unlock it too. It is kept on that device only and has nothing to do with sync's keys.
+
 ## Configuration
 
 On first run, Tsundoku will create a default configuration file:

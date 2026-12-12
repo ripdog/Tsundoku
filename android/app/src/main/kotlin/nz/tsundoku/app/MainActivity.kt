@@ -26,6 +26,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -92,8 +93,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Backend.start(this)
+        AppLock.init(this)
         startSection = sectionFrom(intent)
-        setContent { TsundokuTheme { App(startSection) } }
+        setContent {
+            TsundokuTheme {
+                // With the app lock on, the recent apps list shows no picture of the screen.
+                val lockOn = AppLock.enabled
+                SideEffect { setRecentsScreenshotEnabled(!lockOn) }
+                LockGate { App(startSection) }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
