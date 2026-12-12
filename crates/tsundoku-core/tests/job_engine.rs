@@ -972,3 +972,46 @@ async fn queue_waits_for_name_review() {
         .until(|entries| state(entries, 0) == EntryState::Done)
         .await;
 }
+
+#[tokio::test]
+async fn an_unfinished_review_is_asked_for_again_when_the_job_runs_again() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scout = scout_api().await;
+    let config = config(root.path(), &translator, Some(&scout));
+    let mut harness = QueueHarness::open(root.path(), config.clone(), &two_chapters());
+    let id = harness.queue.enqueue(JobSpec::new(NOVEL_URL));
+    harness
+        .until(|entries| state(entries, 0) == EntryState::NeedsReview)
+        .await;
+
+    // Stopped mid-review, then run again: every chapter is scouted by now.
+    harness.queue.cancel(id);
+    harness
+        .until(|entries| state(entries, 0) == EntryState::Cancelled)
+        .await;
+    harness.queue.retry(id);
+    harness
+        .until(|entries| state(entries, 0) == EntryState::NeedsReview)
+        .await;
+    assert_eq!(harness.queue.entries()[0].chapters_translated, 0);
+
+    // The same after the app is closed while waiting: the reopened queue runs it again.
+    drop(harness);
+    let mut harness = QueueHarness::open(root.path(), config, &two_chapters());
+    harness
+        .until(|entries| state(entries, 0) == EntryState::NeedsReview)
+        .await;
+
+    harness.queue.complete_review(id);
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+    assert_eq!(entries[0].chapters_translated, 2);
+
+    // Once accepted, a later run with nothing new to scout goes straight on.
+    harness.queue.retry(id);
+    harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+}

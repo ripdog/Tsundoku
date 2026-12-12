@@ -407,7 +407,11 @@ async fn run_pipeline(
         });
     }
 
-    if scout_names(ctx, &downloaded).await? && ctx.spec.scout.review {
+    // Review when this run found names, or when an earlier run stopped for a review
+    // that was never finished (the app was closed, or the job cancelled and run again):
+    // its chapters count as scouted now, but nobody has checked their names.
+    let scouted = scout_names(ctx, &downloaded).await?;
+    if ctx.spec.scout.review && (scouted || review_pending(ctx).await?) {
         review_names(ctx, review).await?;
     }
 
@@ -688,6 +692,14 @@ async fn scout_chapter(
             source,
         })?;
     Ok((chapter.number, name_chunks))
+}
+
+/// Whether an earlier run left a name review unfinished: its file is removed only
+/// once the review is accepted.
+async fn review_pending(ctx: &Ctx<'_>) -> Result<bool, JobError> {
+    let names_dir = ctx.config.names_dir().map_err(JobError::Config)?;
+    let names_file = output::review_file(&names_dir, ctx.scraper.id(), &ctx.novel.novel_id);
+    Ok(tokio::fs::try_exists(&names_file).await.unwrap_or(false))
 }
 
 /// Writes the name list for the user to edit, waits for them to confirm, and
