@@ -126,10 +126,11 @@ Principles:
 | Device identity | ML-DSA-87, composite with ECDSA P-384 | Per-device keys, so one device can be revoked. Both signatures must verify. |
 | Relay identity | ML-DSA-87, composite with ECDSA P-384 | The relay's public-key fingerprint is pinned at pairing (it travels in the setup or pairing code). |
 | Relay session auth | Mutual challenge-response with those keys, bound to the TLS session via the TLS 1.3 exporter | Authenticity doesn't depend on the TLS certificate or WebPKI, which stay classical. A MITM holding a forged certificate can't relay the handshake. No bearer tokens. |
+| Vault membership | HMAC-SHA-512 under the relay auth subkey, over the TLS exporter value and the device fingerprint | Enrolling with a ticket only makes a device *pending*. It becomes a member by proving it holds the vault key (or by creating the vault, which hands the relay the auth subkey). Pending devices may only claim an empty relay, prove membership or fetch the recovery blob, and expire after an hour, so a leaked setup code gives no access to data, devices or recovery settings. The relay holds the auth subkey, a one-way derivative that opens nothing. |
 | Transport | TLS 1.3 (rustls), key exchange **restricted to ML-KEM-1024** | We control client and server, so there is no fallback to classical or hybrid key exchange. The relay terminates TLS itself with a fresh self-signed P-384 certificate; trust comes from the session auth above, not the certificate. Content is end-to-end encrypted anyway, so a transport break exposes only metadata. |
 | Pairing (in person) | Pairing code (later a QR code) with vault key, relay address, relay fingerprint and a one-time ticket | No key exchange at all. |
 | Pairing (remote, later) | ML-KEM-1024, optionally combined with P-384 ECDH, confirmed with a short code | Only if remote pairing is ever needed. |
-| Recovery | Argon2id(passphrase) wraps the vault key; wrapped copy stored on relay | Symmetric only. Optional. |
+| Recovery | Argon2id(passphrase) wraps the vault key; wrapped copy stored on relay | Symmetric only. Optional. Whoever holds the relay's data, or an unused setup code, can guess offline, so passphrases zxcvbn estimates at under 10^14 guesses are refused, and the apps offer a generated 120-bit one. Setup codes expire after an hour by default. |
 | Secrets at rest | OS keystore (Android Keystore, Secret Service / KWallet, Keychain, DPAPI) | On desktop, the `keyring` crate; without a keyring, a 0600 file in the config folder. |
 
 Implementation: `aws-lc-rs` is the primary choice. It is already in `Cargo.lock` as rustls's crypto
@@ -144,6 +145,9 @@ Known limitations, accepted for v1:
 - Device revocation requires vault key rotation and re-encryption. The format supports key ids from
   day one, but the rotation tooling is deferred past v1.
 - Any paired device can write ops on behalf of the vault (single user, so per-op signatures are omitted).
+- The relay can withhold, reorder or roll back ops, or show devices different histories. Ops it
+  cannot have written (they fail authentication) are skipped and counted, not fatal; an op that
+  authenticates but can't be read stops sync until Tsundoku is updated.
 
 ## Relay server
 
@@ -151,9 +155,12 @@ Known limitations, accepted for v1:
   Docker image in Phase 6.
 - As built, not HTTP: one long-lived TLS connection per device carrying length-delimited CBOR
   frames (requests, responses, and a pushed "head" notice when new ops arrive). Requests: claim
-  the vault, push ops, pull ops after a global position, find missing blobs, put/get blobs,
-  create an invite (a one-time ticket, so only an enrolled device can add one), list/remove
-  devices, set/get the recovery blob.
+  the vault, prove membership, push ops, pull ops after a global position, find missing blobs,
+  put/get blobs, create an invite (a one-time ticket, so only a member can add a device),
+  list/remove devices, set/get the recovery blob. All but claim, prove and get-recovery need
+  membership.
+- Before a device authenticates, frames are capped at 16 KiB; at most 64 handshakes run at once
+  (16 per address), and at most 256 authenticated sessions.
 - The relay hands out setup codes itself (`tsundoku-relay invite`) for the first device, or for
   recovery after every device is lost.
 - Storage: one SQLite database, blobs included. No plaintext, no keys.

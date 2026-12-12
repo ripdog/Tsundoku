@@ -15,7 +15,9 @@ pub mod setup;
 pub mod transport;
 
 pub use code::JoinCode;
-pub use crypto::{BlobId, Fingerprint, Identity, PublicIdentity, VaultKey};
+pub use crypto::{
+    BlobId, Fingerprint, Identity, MembershipProof, PublicIdentity, RelayAuthKey, VaultKey,
+};
 pub use engine::{SettingsBridge, SyncEvent, SyncReport, SyncState, SyncStatus, Syncer, sync_once};
 pub use keys::{KeyStore, Vault};
 pub use setup::{JoinKind, Joining};

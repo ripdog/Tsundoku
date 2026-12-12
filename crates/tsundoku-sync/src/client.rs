@@ -1,7 +1,7 @@
 //! An authenticated connection to the relay.
 
 use crate::SyncError;
-use crate::crypto::{BlobId, Fingerprint, Identity, KeyId, cbor};
+use crate::crypto::{BlobId, Fingerprint, Identity, VaultKey, cbor};
 use crate::protocol::{
     AuthReply, ClientAuth, ClientHello, DeviceInfo, PROTOCOL_VERSION, Request, RequestBody,
     ResponseBody, SealedBlob, SealedOp, ServerHello, ServerMessage, Welcome, enrol_message,
@@ -48,6 +48,7 @@ pub struct Connection {
     next_id: AtomicU64,
     head: watch::Receiver<u64>,
     welcome: Welcome,
+    binding: [u8; 32],
     reader: tokio::task::JoinHandle<()>,
 }
 
@@ -128,14 +129,17 @@ impl Connection {
             };
             transport::send(&mut frames, &auth).await?;
             match transport::receive::<_, AuthReply>(&mut frames).await? {
-                Some(AuthReply::Welcome(welcome)) => Ok((frames, welcome)),
+                Some(AuthReply::Welcome(welcome)) => {
+                    transport::authenticated(&mut frames);
+                    Ok((frames, welcome, binding))
+                }
                 Some(AuthReply::Refused(reason)) => Err(SyncError::Refused(reason)),
                 None => Err(SyncError::Protocol(
                     "The relay closed the connection".to_string(),
                 )),
             }
         };
-        let (frames, welcome) = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake)
+        let (frames, welcome, binding) = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake)
             .await
             .map_err(|_| SyncError::Protocol("The relay did not answer in time".to_string()))??;
 
@@ -179,6 +183,7 @@ impl Connection {
             next_id: AtomicU64::new(1),
             head,
             welcome,
+            binding,
             reader,
         })
     }
@@ -238,11 +243,54 @@ impl Connection {
         }
     }
 
-    /// Records the vault key this relay serves.
-    pub async fn claim_vault(&self, key_id: KeyId) -> Result<(), SyncError> {
-        match self.request(RequestBody::ClaimVault { key_id }).await? {
-            ResponseBody::Done => Ok(()),
+    /// Records the vault key this relay serves (and its relay auth key), making this
+    /// device a member. Also supplies the relay auth key to a relay that lacks it.
+    pub async fn claim_vault(&mut self, key: &VaultKey) -> Result<(), SyncError> {
+        let body = RequestBody::ClaimVault {
+            key_id: key.id(),
+            auth_key: *key.relay_auth_key().as_bytes(),
+        };
+        match self.request(body).await? {
+            ResponseBody::Done => {
+                self.welcome.vault = Some(key.id());
+                self.welcome.member = true;
+                self.welcome.needs_auth_key = false;
+                Ok(())
+            }
             other => Err(unexpected(other)),
+        }
+    }
+
+    /// Proves to the relay that this device holds `key`, making it a member.
+    pub async fn prove_vault(&mut self, key: &VaultKey) -> Result<(), SyncError> {
+        let proof = key.membership_proof(&self.binding, &self.welcome.device);
+        match self.request(RequestBody::ProveVault { proof }).await? {
+            ResponseBody::Done => {
+                self.welcome.member = true;
+                Ok(())
+            }
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Makes sure this device is a member of the vault `key` belongs to: claims an
+    /// unclaimed relay, proves membership if pending, and supplies a missing relay
+    /// auth key. Fails if the relay serves another vault.
+    pub async fn join_vault(&mut self, key: &VaultKey) -> Result<(), SyncError> {
+        match self.welcome.vault {
+            Some(id) if id != key.id() => Err(SyncError::Refused(
+                "The relay serves a different vault than this device's".to_string(),
+            )),
+            None => self.claim_vault(key).await,
+            Some(_) => {
+                if !self.welcome.member {
+                    self.prove_vault(key).await?;
+                }
+                if self.welcome.needs_auth_key {
+                    self.claim_vault(key).await?;
+                }
+                Ok(())
+            }
         }
     }
 

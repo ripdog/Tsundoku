@@ -12,6 +12,10 @@ pub mod qobject {
 
         include!("snapshot.h");
         unsafe fn saveWindowSnapshot(window: *mut QObject, path: &QString) -> bool;
+
+        include!("clipboard.h");
+        #[cxx_name = "copySecretText"]
+        fn copy_secret_text(text: &QString);
     }
 
     extern "RustQt" {
@@ -205,6 +209,17 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "syncRemoveDevice"]
         fn sync_remove_device(self: &Backend, fingerprint: &QString);
+
+        /// Copies a secret (a pairing code) to the clipboard, marked so clipboard
+        /// managers and clipboard history leave it out.
+        #[qinvokable]
+        #[cxx_name = "copySecret"]
+        fn copy_secret(self: &Backend, text: &QString);
+
+        /// A random recovery passphrase to offer (JSON envelope).
+        #[qinvokable]
+        #[cxx_name = "syncGeneratePassphrase"]
+        fn sync_generate_passphrase(self: &Backend) -> QString;
 
         /// Sets the recovery passphrase (task `recovery`).
         #[qinvokable]
@@ -564,6 +579,15 @@ impl qobject::Backend {
         self.sync_task("remove", move |app| async move {
             app.sync().remove(&fingerprint).await
         });
+    }
+
+    fn copy_secret(&self, text: &QString) {
+        qobject::copy_secret_text(text);
+    }
+
+    fn sync_generate_passphrase(&self) -> QString {
+        let result = running().and_then(|app| app.sync().generate_passphrase());
+        respond(result)
     }
 
     fn sync_set_recovery(&self, passphrase: &QString) {

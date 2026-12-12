@@ -19,6 +19,7 @@ fn main() {
         .qt_module("Quick")
         .include_dir("cpp")
         .cpp_file("cpp/snapshot.cpp")
+        .cpp_file("cpp/clipboard.cpp")
         .files(["src/bridge.rs"])
         .build();
 }

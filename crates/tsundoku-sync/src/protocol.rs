@@ -13,16 +13,28 @@
 //! man in the middle with a forged certificate cannot relay the handshake.
 //! Afterwards the device sends [`Request`]s and the relay answers with
 //! [`ServerMessage::Response`], or sends [`ServerMessage::Notify`] when new ops arrive.
+//!
+//! Enrolling (with a ticket) is not membership. A newly enrolled device is *pending*
+//! until it proves it holds the vault key ([`RequestBody::ProveVault`], an HMAC under
+//! the relay auth key over `binding`) or creates the vault ([`RequestBody::ClaimVault`]).
+//! A pending device may only do those two things or fetch the recovery data, and it
+//! stops being able to connect after [`PENDING_LIFETIME_MS`].
 
-use crate::crypto::{BlobId, Fingerprint, KeyId, PublicIdentity, Signature};
+use crate::crypto::{BlobId, Fingerprint, KeyId, MembershipProof, PublicIdentity, Signature};
 use serde::{Deserialize, Serialize};
 
 /// Protocol version spoken by this build.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// TLS exporter label for the session binding.
 pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-tsundoku-relay-session-v1";
-/// Largest frame either side accepts.
+/// Largest frame either side accepts once the handshake is done.
 pub const MAX_FRAME: usize = 32 * 1024 * 1024;
+/// Largest frame either side accepts during the handshake, before the peer is
+/// authenticated. Handshake messages are under 10 KiB.
+pub const MAX_HANDSHAKE_FRAME: usize = 16 * 1024;
+/// How long an enrolled device may stay pending (enrolled, but not yet shown to hold
+/// the vault key) before the relay stops letting it connect.
+pub const PENDING_LIFETIME_MS: u64 = 60 * 60 * 1000;
 /// Most ops in one push or pull.
 pub const MAX_OPS: usize = 1000;
 /// Most bytes of blobs the relay returns at once.
@@ -106,6 +118,13 @@ pub struct Welcome {
     pub vault: Option<KeyId>,
     /// Newest op position on the relay.
     pub head: u64,
+    /// Whether this device is a vault member: it has proven it holds the vault key,
+    /// or created the vault. A pending device should send [`RequestBody::ProveVault`].
+    pub member: bool,
+    /// The relay serves a vault but holds no relay auth key to check proofs with (it
+    /// was claimed by an older version): a member should supply it with
+    /// [`RequestBody::ClaimVault`].
+    pub needs_auth_key: bool,
 }
 
 /// A request from a device.
@@ -121,10 +140,21 @@ pub struct Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum RequestBody {
-    /// Records which vault key this relay serves; only the first claim succeeds.
+    /// Records which vault key this relay serves, and the relay auth key that
+    /// membership proofs are checked with. Only the first claim succeeds; it makes
+    /// the claiming device a member. A member may claim again with the same key id
+    /// to supply a missing relay auth key.
     ClaimVault {
         /// The key's id.
         key_id: KeyId,
+        /// The vault's relay auth key ([`crate::VaultKey::relay_auth_key`]).
+        #[serde(with = "serde_bytes")]
+        auth_key: [u8; 32],
+    },
+    /// Proves this device holds the vault key, making it a member.
+    ProveVault {
+        /// [`crate::VaultKey::membership_proof`] for this session and device.
+        proof: MembershipProof,
     },
     /// Stores ops. Ones already stored are ignored.
     PushOps {

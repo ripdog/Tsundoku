@@ -262,8 +262,9 @@ tsundoku sync join
 ```
 
 Paste the code when asked (in the desktop app: Sync → Code; on Android: Sync). A setup
-code works once and expires after 24 hours (`--hours` changes that). Then set a recovery
-passphrase, in case every device is lost:
+code works once and expires after an hour (`--hours` changes that). Then set a recovery
+passphrase, in case every device is lost (leave it empty to have a strong one generated;
+weak passphrases are refused, because whoever holds the relay's data can try to guess it):
 
 ```bash
 tsundoku sync recovery

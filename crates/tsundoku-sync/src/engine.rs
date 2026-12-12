@@ -22,6 +22,8 @@ const BLOB_REQUEST: usize = 64;
 const CURSOR_PUSHED: &str = "pushed";
 const CURSOR_PULLED: &str = "pulled";
 const SETTINGS_BASELINE: &str = "settings_baseline";
+/// How many ops have been skipped for failing authentication, ever.
+const REJECTED_TOTAL: &str = "rejected_ops";
 
 /// Connects the shared settings in the library to a device's own config.
 pub trait SettingsBridge: Send + Sync {
@@ -44,12 +46,27 @@ pub struct SyncReport {
     pub blobs_received: usize,
     /// Whether the device's settings changed.
     pub settings_changed: bool,
+    /// Ops on the relay that were skipped because they failed authentication (or
+    /// did not match their envelope): not written with this vault's key, or damaged.
+    pub rejected: usize,
 }
 
 impl SyncReport {
     /// Whether the library or settings changed here.
     pub fn changed_here(&self) -> bool {
         self.applied > 0 || self.settings_changed
+    }
+
+    /// A warning for people when ops were skipped.
+    pub fn rejected_warning(&self) -> Option<String> {
+        (self.rejected > 0).then(|| {
+            format!(
+                "Skipped {} change{} on the relay that this vault's key did not write \
+                 (damaged, or put there by something other than your devices)",
+                self.rejected,
+                if self.rejected == 1 { "" } else { "s" }
+            )
+        })
     }
 }
 
@@ -87,24 +104,17 @@ async fn set_cursor(
 
 /// Runs one sync round over an open connection.
 pub async fn sync_once(
-    connection: &Connection,
+    connection: &mut Connection,
     key: &VaultKey,
     library: &SharedLibrary,
     settings: Option<&dyn SettingsBridge>,
 ) -> Result<SyncReport, SyncError> {
-    match connection.welcome().vault {
-        Some(id) if id == key.id() => {}
-        Some(_) => {
-            return Err(SyncError::Refused(
-                "The relay serves a different vault than this device's".to_string(),
-            ));
-        }
-        // The relay was reset (or never claimed): claim it and send everything again.
-        None => {
-            connection.claim_vault(key.id()).await?;
-            set_cursor(library, CURSOR_PUSHED, 0).await?;
-            set_cursor(library, CURSOR_PULLED, 0).await?;
-        }
+    // The relay was reset (or never claimed): claim it and send everything again.
+    let unclaimed = connection.welcome().vault.is_none();
+    connection.join_vault(key).await?;
+    if unclaimed {
+        set_cursor(library, CURSOR_PUSHED, 0).await?;
+        set_cursor(library, CURSOR_PULLED, 0).await?;
     }
     // A relay restored from an old backup is behind us: read and write it from the start.
     if connection.welcome().head < cursor(library, CURSOR_PULLED).await? {
@@ -138,16 +148,14 @@ async fn pull(
         };
 
         let mut ops = Vec::with_capacity(sealed.len());
+        let mut rejected = 0;
         for (_, sealed) in &sealed {
-            let plain = key.open(&op_context(&sealed.device, sealed.seq), &sealed.data)?;
-            let op: Op = serde_json::from_slice(&plain).map_err(|_| SyncError::NewerData)?;
-            if op.device.as_str() != sealed.device || op.seq != sealed.seq {
-                return Err(SyncError::Protocol(
-                    "An op's identity does not match its envelope".to_string(),
-                ));
+            match open_op(key, sealed)? {
+                Some(op) => ops.push(op),
+                None => rejected += 1,
             }
-            ops.push(op);
         }
+        report.rejected += rejected;
 
         // Blobs first: an op can only be applied once its blobs are stored.
         let wanted: Vec<BlobHash> = ops
@@ -180,11 +188,37 @@ async fn pull(
                     }
                 }
                 library.set_sync_value(CURSOR_PULLED, &last.to_string())?;
+                if rejected > 0 {
+                    let total = library
+                        .sync_value(REJECTED_TOTAL)?
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    library
+                        .set_sync_value(REJECTED_TOTAL, &(total + rejected as u64).to_string())?;
+                }
                 Ok::<_, tsundoku_store::StoreError>(applied)
             })
             .await?;
         report.applied += applied;
     }
+}
+
+/// Opens a sealed op. `Ok(None)` when it fails authentication or does not match its
+/// envelope: anyone who can write to the relay could have put it there, so it is
+/// skipped rather than stopping sync for good. An op that authenticates but cannot be
+/// read came from a newer version of Tsundoku, so sync waits for an update instead.
+fn open_op(key: &VaultKey, sealed: &SealedOp) -> Result<Option<Op>, SyncError> {
+    let plain = match key.open(&op_context(&sealed.device, sealed.seq), &sealed.data) {
+        Ok(plain) => plain,
+        Err(SyncError::UnsupportedSuite(_)) => return Err(SyncError::NewerData),
+        Err(SyncError::WrongKey | SyncError::Crypto(_)) => return Ok(None),
+        Err(other) => return Err(other),
+    };
+    let op: Op = serde_json::from_slice(&plain).map_err(|_| SyncError::NewerData)?;
+    if op.device.as_str() != sealed.device || op.seq != sealed.seq {
+        return Ok(None);
+    }
+    Ok(Some(op))
 }
 
 async fn fetch_blobs(
@@ -465,7 +499,7 @@ async fn run(
         let last_error = status.borrow().error.clone();
         set_status(SyncState::Connecting, last_error, false);
         let membership = &vault.membership;
-        let connection = match Connection::connect(
+        let mut connection = match Connection::connect(
             &membership.relay,
             &membership.relay_fingerprint,
             Auth::Device(&vault.identity),
@@ -493,9 +527,9 @@ async fn run(
 
         'session: loop {
             set_status(SyncState::Syncing, None, false);
-            match sync_once(&connection, &vault.key, &library, settings.as_deref()).await {
+            match sync_once(&mut connection, &vault.key, &library, settings.as_deref()).await {
                 Ok(report) => {
-                    set_status(SyncState::Idle, None, true);
+                    set_status(SyncState::Idle, report.rejected_warning(), true);
                     if report.changed_here() {
                         listener(SyncEvent::Changed(report));
                     }
