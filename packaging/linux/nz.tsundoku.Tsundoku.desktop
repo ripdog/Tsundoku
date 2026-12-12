@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tsundoku
+GenericName=Web Novel Reader
+Comment=Read and translate Japanese and Korean web novels
+Exec=tsundoku-desktop
+Icon=nz.tsundoku.Tsundoku
+Terminal=false
+Categories=Qt;KDE;Office;Viewer;
+Keywords=novel;light novel;translation;reader;Syosetu;Kakuyomu;Pixiv;Novelpia;

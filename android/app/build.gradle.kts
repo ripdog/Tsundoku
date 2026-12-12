@@ -85,6 +85,27 @@ val uniffiBindings = tasks.register<UniffiBindings>("uniffiBindings") {
     outputs.upToDateWhen { false }
 }
 
+/** The workspace version (root Cargo.toml), so the app and the crates are versioned together. */
+val workspaceVersion: String = providers
+    .fileContents(objects.fileProperty().fileValue(repoRoot.resolve("Cargo.toml")))
+    .asText.get()
+    .let { Regex("""(?m)^version = "([^"]+)"""").find(it)?.groupValues?.get(1) }
+    ?: error("No version in Cargo.toml")
+
+/** 1.3.0 → 1003000: increases with every release, as Android requires. */
+val workspaceVersionCode: Int = workspaceVersion.substringBefore('-').split('.')
+    .map(String::toInt)
+    .let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
+
+/**
+ * Release signing, from environment variables (CI) or Gradle properties (~/.gradle/gradle.properties).
+ * Without a keystore the release APK is built unsigned.
+ */
+fun signingValue(name: String): String? =
+    providers.environmentVariable(name).orElse(providers.gradleProperty(name)).orNull?.takeIf(String::isNotBlank)
+
+val releaseKeystore: String? = signingValue("TSUNDOKU_KEYSTORE")
+
 android {
     namespace = "nz.tsundoku.app"
     compileSdk {
@@ -96,16 +117,30 @@ android {
         applicationId = "nz.tsundoku.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.3.0"
+        versionCode = workspaceVersionCode
+        versionName = workspaceVersion
         // Only the ABIs the Rust library is built for (JNA brings many more).
         ndk {
             abiFilters += providers.gradleProperty("rustAbis").get().split(",").map(String::trim)
         }
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = signingValue("TSUNDOKU_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("TSUNDOKU_KEY_ALIAS")
+                keyPassword = signingValue("TSUNDOKU_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
+            // The APK is mostly the Rust library; shrinking the Kotlin side would save little
+            // and risks removing what JNA and JNI reach by reflection.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

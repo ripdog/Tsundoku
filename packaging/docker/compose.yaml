@@ -1,0 +1,14 @@
+# The Tsundoku sync relay. Start it with `docker compose up -d`, then make a
+# setup code for your first device:
+#   docker compose exec relay tsundoku-relay invite --address relay.example.net:7443
+services:
+  relay:
+    image: ghcr.io/ripdog/tsundoku-relay:latest
+    restart: unless-stopped
+    ports:
+      - "7443:7443"
+    volumes:
+      - relay-data:/data
+
+volumes:
+  relay-data:

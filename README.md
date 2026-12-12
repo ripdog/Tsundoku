@@ -25,21 +25,29 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 
 ### Pre-built Binaries
 
-Download the latest release for your platform from the [Releases page](https://github.com/ripdog/tsundoku/releases):
+Download the latest release for your platform from the [Releases page](https://github.com/ripdog/Tsundoku/releases).
+Each archive holds the CLI (`tsundoku`) and the sync relay (`tsundoku-relay`):
 
-- **Linux**: `tsundoku-linux-x86_64.tar.gz` (glibc) or `tsundoku-linux-x86_64-musl.tar.gz` (musl)
+- **Linux**: `tsundoku-linux-x86_64.tar.gz` (glibc), `tsundoku-linux-x86_64-musl.tar.gz`
+  (musl) or `tsundoku-linux-aarch64.tar.gz`
 - **macOS**: `tsundoku-macos-x86_64.tar.gz` (Intel) or `tsundoku-macos-aarch64.tar.gz` (Apple Silicon)
-- **Windows**: `tsundoku-windows-x86_64.exe.zip`
+- **Windows**: `tsundoku-windows-x86_64.zip`
+- **Android**: `tsundoku-X.Y.Z.apk`
 
-Extract and run the binary, or move it to a directory in your PATH.
+Extract and run the binary, or move it to a directory in your PATH. `SHA256SUMS` lists
+each file's checksum.
 
 ### From AUR (Arch Linux)
 
+Three packages come from one build: `tsundoku` (the CLI), `tsundoku-desktop` (the desktop
+app) and `tsundoku-relay` (the sync relay, with a systemd service).
+
 ```bash
-yay -S tsundoku
-# or
-paru -S tsundoku
+paru -S tsundoku tsundoku-desktop
 ```
+
+To build the same packages from a checkout instead, run `makepkg -si` at the top of the
+repository.
 
 ### From Source
 
@@ -54,8 +62,9 @@ cargo install --path crates/tsundoku-cli
 
 ### Android App
 
-There is no prebuilt APK yet; build it as described under [Building](#building) and
-install `android/app/build/outputs/apk/debug/app-debug.apk`. Join it to your other devices
+Install the APK from the Releases page (Android 13 or newer; allow installing from your
+browser or file manager when asked). Updates install over it. To build it yourself, see
+[Building](#building). Join it to your other devices
 under Sync (see [Syncing Between Devices](#syncing-between-devices)). Sign in to Pixiv or
 Novelpia under Settings → Site logins.
 
@@ -222,6 +231,19 @@ Paths, worker counts and the text-file mirror stay per device.
 
 ```bash
 tsundoku-relay serve --listen 0.0.0.0:7443
+```
+
+Or with Docker, using [packaging/docker/compose.yaml](packaging/docker/compose.yaml)
+(or `docker run -d -p 7443:7443 -v relay-data:/data ghcr.io/ripdog/tsundoku-relay`).
+Run the relay's other commands inside the container, for example
+`docker compose exec relay tsundoku-relay invite --address relay.example.net:7443`.
+
+Or, with the `tsundoku-relay` Arch package, as a systemd service; it keeps its data in
+`/var/lib/tsundoku-relay`:
+
+```bash
+sudo systemctl enable --now tsundoku-relay
+sudo -u tsundoku-relay tsundoku-relay --data /var/lib/tsundoku-relay invite --address relay.example.net:7443
 ```
 
 The relay keeps its identity and database in its data folder (`--data`, or
@@ -532,18 +554,36 @@ what to show: `novel`, `reader`, `original`, `names`, `jobs`, `review`, `add`,
 
 ### Creating a Release
 
-To create a new release:
+1. Set the version in `Cargo.toml` (`[workspace.package]`) and `pkgver` in
+   `packaging/aur/PKGBUILD` (reset `pkgrel` to 1), and add a `<release>` to
+   `packaging/linux/nz.tsundoku.Tsundoku.metainfo.xml`. The Android app takes its version
+   from `Cargo.toml`.
+2. Run `cargo build` to update `Cargo.lock`, and commit.
+3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`
 
-1. Update version in `Cargo.toml`
-2. Run `cargo build` to update `Cargo.lock`
-3. Commit the changes: `git commit -am "Bump version to X.Y.Z"`
-4. Create and push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`
+The release workflow checks that the versions agree, then builds the CLI and relay
+archives, the signed Android APK and the relay's Docker image
+(`ghcr.io/ripdog/tsundoku-relay`, tagged with the version and `latest`, for amd64 and
+arm64), and publishes the release.
 
-The GitHub Actions workflow will automatically:
-- Create a GitHub release
-- Build and upload cross-platform binaries
-- Build the Arch Linux package with updated PKGBUILD
-- Update the PKGBUILD in the repository with the new version and checksum
+Then update the AUR: in `packaging/aur`, run `updpkgsums` and
+`makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO` to the AUR
+repository.
+
+**Android signing.** Release APKs must always be signed with the same key, or they won't
+install over earlier versions. Make a key once and keep it safe (a backup outside the
+repository):
+
+```bash
+keytool -genkeypair -keystore tsundoku-release.jks -alias tsundoku -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then add these repository secrets on GitHub: `ANDROID_KEYSTORE_BASE64` (the output of
+`base64 -w0 tsundoku-release.jks`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+(`tsundoku`) and `ANDROID_KEY_PASSWORD`. To sign a local build, set the same values as
+`TSUNDOKU_KEYSTORE` (the file's path), `TSUNDOKU_KEYSTORE_PASSWORD`, `TSUNDOKU_KEY_ALIAS`
+and `TSUNDOKU_KEY_PASSWORD`, in the environment or `~/.gradle/gradle.properties`, and run
+`./gradlew assembleRelease`; without them the release APK is unsigned.
 
 ## License
 

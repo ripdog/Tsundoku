@@ -1,0 +1,35 @@
+[Unit]
+Description=Tsundoku sync relay
+Documentation=https://github.com/ripdog/Tsundoku#syncing-between-devices
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tsundoku-relay
+Group=tsundoku-relay
+# The relay's identity and database: /var/lib/tsundoku-relay.
+StateDirectory=tsundoku-relay
+StateDirectoryMode=0700
+Environment=TSUNDOKU_RELAY_DATA=/var/lib/tsundoku-relay
+# Change the address with `systemctl edit tsundoku-relay`.
+Environment=TSUNDOKU_RELAY_LISTEN=0.0.0.0:7443
+ExecStart=/usr/bin/tsundoku-relay serve
+Restart=on-failure
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

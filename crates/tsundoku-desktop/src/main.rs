@@ -3,7 +3,7 @@
 mod app;
 mod bridge;
 
-use cxx_qt_lib::{QQmlApplicationEngine, QString, QUrl};
+use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use cxx_qt_lib_extras::QApplication;
 use tsundoku_core::progress::Reporter;
 
@@ -16,6 +16,8 @@ fn main() {
         app.as_mut()
             .set_application_name(&QString::from("Tsundoku"));
     }
+    // Matches the installed .desktop file, so the desktop shows its name and icon.
+    QGuiApplication::set_desktop_file_name(&QString::from("nz.tsundoku.Tsundoku"));
 
     // A failure here is shown by the UI rather than ending the app.
     app::start(

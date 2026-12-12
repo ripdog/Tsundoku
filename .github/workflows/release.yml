@@ -7,100 +7,191 @@ on:
 
 permissions:
   contents: write
+  packages: write
+
+env:
+  TSUNDOKU_KEYRING: "0"
 
 jobs:
-  create-release:
-    name: Create Release
+  check:
+    name: Check versions
     runs-on: ubuntu-latest
     outputs:
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
-      version: ${{ steps.get_version.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Get version from tag
-        id: get_version
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+      - name: The tag, Cargo.toml, the AUR PKGBUILD and the metainfo agree
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cargo=$(awk -F'"' '$1 == "version = " { print $2; exit }' Cargo.toml)
+          pkgbuild=$(sed -n 's/^pkgver=//p' packaging/aur/PKGBUILD)
+          [ "$cargo" = "$version" ] || { echo "::error::Cargo.toml says $cargo, the tag says $version"; exit 1; }
+          [ "$pkgbuild" = "$version" ] || { echo "::error::packaging/aur/PKGBUILD says $pkgbuild, the tag says $version"; exit 1; }
+          grep -q "<release version=\"$version\"" packaging/linux/nz.tsundoku.Tsundoku.metainfo.xml \
+            || { echo "::error::Add a <release version=\"$version\"> to the metainfo"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Create Release
-        id: create_release
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: Release ${{ github.ref }}
-          draft: false
-          prerelease: false
-
-
-  build-binaries:
-    name: Build Binary - ${{ matrix.target }}
+  binaries:
+    name: Binaries - ${{ matrix.target }}
+    needs: check
     runs-on: ${{ matrix.os }}
-    needs: create-release
     strategy:
       matrix:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            binary_name: tsundoku
-            asset_name: tsundoku-linux-x86_64
+            asset: tsundoku-linux-x86_64.tar.gz
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            binary_name: tsundoku
-            asset_name: tsundoku-linux-x86_64-musl
+            asset: tsundoku-linux-x86_64-musl.tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: tsundoku-linux-aarch64.tar.gz
           - os: macos-latest
             target: x86_64-apple-darwin
-            binary_name: tsundoku
-            asset_name: tsundoku-macos-x86_64
+            asset: tsundoku-macos-x86_64.tar.gz
           - os: macos-latest
             target: aarch64-apple-darwin
-            binary_name: tsundoku
-            asset_name: tsundoku-macos-aarch64
+            asset: tsundoku-macos-aarch64.tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            binary_name: tsundoku.exe
-            asset_name: tsundoku-windows-x86_64.exe
-
+            asset: tsundoku-windows-x86_64.zip
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-
-      - name: Install musl tools (Linux musl only)
+      - name: Install musl tools
         if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-
-      - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Prepare binary
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build the CLI and the relay
+        run: cargo build --release --locked --target ${{ matrix.target }} -p tsundoku-cli -p tsundoku-relay
+      - name: Package
         shell: bash
         run: |
-          cd target/${{ matrix.target }}/release
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            7z a ../../../${{ matrix.asset_name }}.zip ${{ matrix.binary_name }}
-            cd ../../../
-            echo "ASSET_PATH=${{ matrix.asset_name }}.zip" >> $GITHUB_ENV
-            echo "ASSET_CONTENT_TYPE=application/zip" >> $GITHUB_ENV
+          dir="target/${{ matrix.target }}/release"
+          mkdir dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "$dir/tsundoku.exe" "$dir/tsundoku-relay.exe" LICENSE dist/
+            (cd dist && 7z a "../${{ matrix.asset }}" .)
           else
-            strip ${{ matrix.binary_name }}
-            tar czf ../../../${{ matrix.asset_name }}.tar.gz ${{ matrix.binary_name }}
-            cd ../../../
-            echo "ASSET_PATH=${{ matrix.asset_name }}.tar.gz" >> $GITHUB_ENV
-            echo "ASSET_CONTENT_TYPE=application/gzip" >> $GITHUB_ENV
+            cp "$dir/tsundoku" "$dir/tsundoku-relay" LICENSE dist/
+            strip dist/tsundoku dist/tsundoku-relay
+            tar czf "${{ matrix.asset }}" -C dist .
           fi
-
-      - name: Upload binary to release
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/upload-artifact@v4
         with:
-          upload_url: ${{ needs.create-release.outputs.upload_url }}
-          asset_path: ./${{ env.ASSET_PATH }}
-          asset_name: ${{ env.ASSET_PATH }}
-          asset_content_type: ${{ env.ASSET_CONTENT_TYPE }}
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  android:
+    name: Android APK
+    needs: check
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 30.0.14904198
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK and cargo-ndk
+        run: |
+          sdkmanager --install "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+      - name: Write the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::Add the ANDROID_KEYSTORE_BASE64 secret (see README)"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Build the release APK
+        working-directory: android
+        env:
+          TSUNDOKU_KEYSTORE: ${{ runner.temp }}/release.jks
+          TSUNDOKU_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TSUNDOKU_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TSUNDOKU_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "../tsundoku-${{ needs.check.outputs.version }}.apk"
+      - name: Check the signature
+        run: |
+          apksigner=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)/apksigner
+          "$apksigner" verify --print-certs "tsundoku-${{ needs.check.outputs.version }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: tsundoku-${{ needs.check.outputs.version }}.apk
+
+  relay-image:
+    name: Relay image - ${{ matrix.arch }}
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/docker/Dockerfile
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/tsundoku-relay:${{ needs.check.outputs.version }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Tsundoku sync relay
+            org.opencontainers.image.licenses=GPL-3.0-or-later
+
+  relay-manifest:
+    name: Relay image manifest
+    needs: [check, relay-image]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the version and latest for both architectures
+        run: |
+          image=ghcr.io/${{ github.repository_owner }}/tsundoku-relay
+          version=${{ needs.check.outputs.version }}
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+            "$image:$version-amd64" "$image:$version-arm64"
+
+  release:
+    name: Publish the release
+    needs: [check, binaries, android, relay-manifest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          (cd assets && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" assets/* \
+            --repo "$GITHUB_REPOSITORY" --title "Tsundoku ${{ needs.check.outputs.version }}" --generate-notes

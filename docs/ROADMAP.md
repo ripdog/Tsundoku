@@ -1,6 +1,6 @@
 # Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
 
-Status: Phases 0–5 done; Phase 6 next. Last revised 2026-12-12.
+Status: Phases 0–6 done. Last revised 2026-12-12.
 
 ## Goals
 
@@ -289,8 +289,32 @@ Known limitations, accepted for v1:
 - Android 13 minimum instead of an older floor: notification permission, modern foreground
   service rules and the Keystore features all exist, and few devices are older.
 
-### Phase 6: Packaging
+### Phase 6: Packaging (done)
 - Desktop: AUR, Flatpak. Server: Docker image. Android: APK (possibly F-Droid).
+- As built: `packaging/aur/PKGBUILD` is one build from the release tag making three packages:
+  `tsundoku` (CLI with bash, fish and zsh completions), `tsundoku-desktop` (with a desktop
+  entry, icon and AppStream metainfo under the id `nz.tsundoku.Tsundoku`) and
+  `tsundoku-relay` (with a hardened systemd service and a sysusers entry; data in
+  `/var/lib/tsundoku-relay`). The PKGBUILD at the top of the repository sources it and
+  builds from the working tree, so `makepkg` there tests the same packaging.
+- The relay image (`packaging/docker/Dockerfile`) runs as an unprivileged user on Debian slim
+  with its data in a `/data` volume; `TSUNDOKU_RELAY_DATA` is set, so `docker exec … invite`
+  needs no flags. A compose file sits beside it.
+- Android release APKs are signed from a keystore given by environment variables or Gradle
+  properties (CI secrets in the release workflow); without one the APK is unsigned. The app's
+  version and version code come from `Cargo.toml`.
+- The release workflow checks that the tag, `Cargo.toml`, the AUR PKGBUILD and the metainfo
+  agree; builds CLI and relay archives for Linux (glibc, musl, aarch64), macOS and Windows,
+  the signed APK, and the relay image for amd64 and arm64 on native runners (pushed to GHCR
+  as `<version>` and `latest`); then publishes everything with `SHA256SUMS`.
+- Tested here: `makepkg` from the working tree (with the tests), the packages' contents, the
+  desktop entry and metainfo validators, the relay image (setup code through `docker exec`, a
+  device joining and syncing, identity kept across restarts), and a signed release APK built
+  with a throwaway key. Not run yet: the release workflow itself, so the macOS and Windows
+  relay builds are untested.
+- Dropped: Flatpak (not wanted; the AUR covers the desktop app). F-Droid is not planned:
+  F-Droid signs with its own key, so its builds could not update the GitHub APK or vice versa.
+- Left for publishing by hand: pushing the PKGBUILD to the AUR (none exists there yet).
 
 ## Risks
 

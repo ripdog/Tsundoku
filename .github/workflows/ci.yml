@@ -31,6 +31,18 @@ jobs:
       - run: cargo test -p tsundoku-desktop
       - run: cargo build -p tsundoku-desktop
 
+  relay-image:
+    # Builds the relay's Docker image without pushing it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/docker/Dockerfile
+          push: false
+
   android:
     runs-on: ubuntu-latest
     env:

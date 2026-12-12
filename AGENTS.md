@@ -121,6 +121,10 @@ crates/
     │   └── bridge.rs       # `Backend` QML singleton: invokables return JSON
     ├── qml/                # Pages and dialogs
     └── cpp/                # Small C++ helpers (window snapshot)
+packaging/
+├── aur/PKGBUILD            # Split package (CLI, desktop, relay) from a release tag; ./PKGBUILD reuses it
+├── linux/                  # Desktop entry, icon, metainfo; relay systemd unit and sysusers
+└── docker/                 # Relay image and compose file
 android/                    # Android app (Gradle, Kotlin, Compose); builds tsundoku-ffi with cargo-ndk
 └── app/src/main/kotlin/nz/tsundoku/app/
     ├── Backend.kt          # Starts the core, decodes JSON envelopes, change events

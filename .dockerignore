@@ -1,0 +1,9 @@
+# Only the Rust workspace is needed to build the relay image.
+target/
+android/
+logs/
+pkg/
+*.pkg.tar.zst
+*.tar.gz
+.git/
+.idea/

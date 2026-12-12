@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>nz.tsundoku.Tsundoku</id>
+  <name>Tsundoku</name>
+  <summary>Read and translate Japanese and Korean web novels</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="nz.tsundoku">
+    <name>ripdog</name>
+  </developer>
+  <description>
+    <p>
+      Tsundoku downloads web novels from Syosetu, Kakuyomu, Pixiv and Novelpia and
+      translates them with an OpenAI-compatible model, keeping character names consistent.
+    </p>
+    <ul>
+      <li>A reader that flips between the translation and the original at the same place</li>
+      <li>A job queue with name review before translating</li>
+      <li>End-to-end encrypted sync with your other devices through your own relay</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">nz.tsundoku.Tsundoku.desktop</launchable>
+  <url type="homepage">https://github.com/ripdog/Tsundoku</url>
+  <url type="bugtracker">https://github.com/ripdog/Tsundoku/issues</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>tsundoku-desktop</binary>
+  </provides>
+  <releases>
+    <release version="1.3.0" date="2026-12-12"/>
+  </releases>
+</component>
