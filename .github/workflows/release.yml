@@ -11,6 +11,8 @@ permissions:
 
 env:
   TSUNDOKU_KEYRING: "0"
+  # No build-record artifacts from docker/build-push-action.
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
 
 jobs:
   check:
@@ -146,9 +148,12 @@ jobs:
     needs: [check, binaries, android, relay-manifest]
     runs-on: ubuntu-latest
     steps:
+      # Only the release files: docker/build-push-action also uploads build records
+      # (*.dockerbuild), which download-artifact cannot unpack.
       - uses: actions/download-artifact@v4
         with:
           path: assets
+          pattern: "{apk,tsundoku-*}"
           merge-multiple: true
       - name: Create the GitHub release
         env:
