@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
+      # The default members: everything but the desktop app, which needs Qt (see below).
+      - run: cargo test
 
   desktop:
     # Arch has current Qt 6 and Kirigami packages.
