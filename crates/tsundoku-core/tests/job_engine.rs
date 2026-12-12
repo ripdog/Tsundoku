@@ -456,6 +456,30 @@ async fn download_failure_names_the_chapter() {
 }
 
 #[tokio::test]
+async fn an_end_past_the_last_chapter_translates_up_to_it() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let mut spec = spec_without_scout();
+    spec.end = Some(50);
+    let (handle, mut events) = start(
+        root.path(),
+        config(root.path(), &translator, None),
+        &two_chapters(),
+        spec,
+    );
+    let events = drain(&mut events).await;
+    assert_eq!(handle.wait().await.unwrap().chapters_translated, 2);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        JobEvent::RangeSelected {
+            start: 1,
+            end: 2,
+            total: 2
+        }
+    )));
+}
+
+#[tokio::test]
 async fn translation_failure_names_the_chapter() {
     let root = tempfile::tempdir().unwrap();
     let failing_api = MockServer::start().await;
@@ -502,8 +526,9 @@ async fn invalid_requests_fail_before_any_work() {
         Err(JobError::UnsupportedUrl(_))
     ));
 
+    // Nothing to do: the story has two chapters.
     let mut out_of_range = spec_without_scout();
-    out_of_range.end = Some(3);
+    out_of_range.start = Some(3);
     let (handle, mut events) = start(
         root.path(),
         config(root.path(), &translator, None),

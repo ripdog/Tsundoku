@@ -159,7 +159,7 @@ tsundoku https://ncode.syosetu.com/n1234ab/
 ### Options
 
 - `--start N`: Start downloading from chapter N (1-based)
-- `--end N`: Stop downloading at chapter N (1-based, inclusive)
+- `--end N`: Stop downloading at chapter N (1-based, inclusive); past the last chapter, it stops at the last one
 - `--no-name-pause`: Skip manual name mapping review pause
 - `--no-name-scout`: Skip name extraction (no scout API key required)
 - `--retranslate`: Translate chapters again even if already translated. Earlier

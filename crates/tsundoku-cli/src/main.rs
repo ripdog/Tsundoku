@@ -41,7 +41,7 @@ struct Args {
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     start: Option<u32>,
 
-    /// Stop downloading at chapter N (1-based, inclusive).
+    /// Stop downloading at chapter N (1-based, inclusive; past the last chapter means all).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     end: Option<u32>,
 

@@ -239,17 +239,27 @@ impl Runner {
     }
 }
 
-/// Settles the inclusive chapter range to process.
+/// Settles the inclusive chapter range to process. An end past the last chapter
+/// means "as far as the story goes", so it stops at the last chapter.
 fn chapter_range(
     start: Option<u32>,
     end: Option<u32>,
     chapter_list: &ChapterList,
 ) -> Result<(u32, u32), JobError> {
-    // One-shots cannot use a range
+    if let (Some(start), Some(end)) = (start, end)
+        && start > end
+    {
+        return Err(JobError::InvalidRange(format!(
+            "Start chapter ({}) cannot be greater than end chapter ({})",
+            start, end
+        )));
+    }
+
+    // A one-shot is a single chapter: any range that starts at it covers it.
     if chapter_list.is_oneshot() {
-        if start.is_some() || end.is_some() {
+        if start.is_some_and(|start| start > 1) {
             return Err(JobError::InvalidRange(
-                "Cannot use --start or --end with one-shot stories".to_string(),
+                "This is a one-shot story, so it has no chapters after the first".to_string(),
             ));
         }
         return Ok((1, 1));
@@ -257,21 +267,13 @@ fn chapter_range(
 
     let total_chapters = chapter_list.len() as u32;
     let start_chapter = start.unwrap_or(1);
-    let end_chapter = end.unwrap_or(total_chapters);
-
-    if start_chapter > end_chapter {
+    if start_chapter > total_chapters {
         return Err(JobError::InvalidRange(format!(
-            "Start chapter ({}) cannot be greater than end chapter ({})",
-            start_chapter, end_chapter
+            "Start chapter ({}) is past the last chapter ({})",
+            start_chapter, total_chapters
         )));
     }
-
-    if end_chapter > total_chapters {
-        return Err(JobError::InvalidRange(format!(
-            "End chapter ({}) exceeds total chapters ({})",
-            end_chapter, total_chapters
-        )));
-    }
+    let end_chapter = end.unwrap_or(total_chapters).min(total_chapters);
 
     Ok((start_chapter, end_chapter))
 }
@@ -987,22 +989,52 @@ mod tests {
     }
 
     #[test]
-    fn range_rejects_inverted_overlong_and_oneshot_ranges() {
-        assert!(matches!(
-            chapter_range(Some(4), Some(2), &chapters(5)),
-            Err(JobError::InvalidRange(_))
-        ));
-        assert!(matches!(
-            chapter_range(None, Some(6), &chapters(5)),
-            Err(JobError::InvalidRange(_))
-        ));
-        assert!(matches!(
-            chapter_range(Some(1), None, &ChapterList::OneShot),
-            Err(JobError::InvalidRange(_))
-        ));
+    fn an_end_past_the_last_chapter_stops_at_it() {
         assert_eq!(
-            chapter_range(None, None, &ChapterList::OneShot).ok(),
-            Some((1, 1))
+            chapter_range(None, Some(6), &chapters(5)).ok(),
+            Some((1, 5))
         );
+        assert_eq!(
+            chapter_range(Some(3), Some(100), &chapters(5)).ok(),
+            Some((3, 5))
+        );
+        assert_eq!(
+            chapter_range(Some(5), Some(5), &chapters(5)).ok(),
+            Some((5, 5))
+        );
+    }
+
+    #[test]
+    fn a_range_starting_at_one_covers_a_oneshot() {
+        for (start, end) in [
+            (None, None),
+            (Some(1), None),
+            (None, Some(10)),
+            (Some(1), Some(10)),
+        ] {
+            assert_eq!(
+                chapter_range(start, end, &ChapterList::OneShot).ok(),
+                Some((1, 1))
+            );
+        }
+    }
+
+    #[test]
+    fn range_rejects_inverted_and_empty_ranges() {
+        for (start, end, list) in [
+            (Some(4), Some(2), chapters(5)),
+            (Some(6), None, chapters(5)),
+            (Some(6), Some(10), chapters(5)),
+            (Some(2), None, ChapterList::OneShot),
+            (Some(3), Some(2), ChapterList::OneShot),
+        ] {
+            assert!(
+                matches!(
+                    chapter_range(start, end, &list),
+                    Err(JobError::InvalidRange(_))
+                ),
+                "{start:?}..{end:?} of {list:?}"
+            );
+        }
     }
 }
