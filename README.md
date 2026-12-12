@@ -49,7 +49,8 @@ paru -S tsundoku tsundoku-desktop
 ```
 
 To build the same packages from a checkout instead, run `makepkg -si` at the top of the
-repository.
+repository. It builds the working tree in place, into `./target`, uncommitted changes
+included.
 
 ### From Source
 

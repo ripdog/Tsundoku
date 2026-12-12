@@ -3,7 +3,7 @@
 # The AUR package: builds the CLI, the desktop app and the sync relay from a release tag.
 # Before publishing a new version: set pkgver, run `updpkgsums`, then
 # `makepkg --printsrcinfo > .SRCINFO`. The PKGBUILD at the top of the repository builds the
-# same packages from a working tree and reuses this file's functions.
+# same packages from a working tree, in place; keep the package_*() functions of both in step.
 
 pkgbase=tsundoku
 pkgname=(tsundoku tsundoku-desktop tsundoku-relay)
