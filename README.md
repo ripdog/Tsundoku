@@ -558,17 +558,23 @@ through a chapter), `review`, `add`, `settings` or `sync`.
 
 ### Creating a Release
 
-1. Set the version in `Cargo.toml` (`[workspace.package]`) and `pkgver` in
-   `packaging/aur/PKGBUILD` (reset `pkgrel` to 1), and add a `<release>` to
-   `packaging/linux/nz.tsundoku.Tsundoku.metainfo.xml`. The Android app takes its version
-   from `Cargo.toml`.
-2. Run `cargo build` to update `Cargo.lock`, and commit.
-3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`
+From `master` (or a branch that fast-forwards it), with `gh` logged in:
+
+```bash
+packaging/release.sh X.Y.Z
+```
+
+It runs the tests, then sets the version in `Cargo.toml`, `Cargo.lock`,
+`packaging/aur/PKGBUILD` and the metainfo (the Android app takes its version from
+`Cargo.toml`), commits, tags `vX.Y.Z`, pushes `master` and the tag, waits for the release
+workflow and checks the published release. `--dry-run` makes the commit and tag, shows
+them and undoes them, pushing nothing.
 
 The release workflow checks that the versions agree, then builds the CLI and relay
 archives, the signed Android APK and the relay's Docker image
 (`ghcr.io/ripdog/tsundoku-relay`, tagged with the version and `latest`, for amd64 and
-arm64), and publishes the release.
+arm64), and publishes the release. Obtainium, given the repository's URL, installs and
+updates the Android app from these releases.
 
 Then update the AUR: in `packaging/aur`, run `updpkgsums` and
 `makepkg --printsrcinfo > .SRCINFO`, and push `PKGBUILD` and `.SRCINFO` to the AUR
