@@ -97,7 +97,6 @@ private suspend fun Activity.askForBiometrics(): BiometricOutcome = suspendCance
                 when (code) {
                     BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
                     BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-                    BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON,
                     -> BiometricOutcome.Declined
                     else -> BiometricOutcome.Failed(message.toString())
                 },
