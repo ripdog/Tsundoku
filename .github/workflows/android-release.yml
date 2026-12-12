@@ -1,0 +1,82 @@
+name: Android release APK
+
+# A signed release APK for phones (arm64) and emulators (x86_64). Runs for every push to
+# master and on demand (Actions → Android release APK → Run workflow), leaving the APK as a
+# build artifact; release.yml calls it for tagged releases. Needs the ANDROID_* secrets
+# (see "Android Signing" in the README).
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      apk-name:
+        description: File name for the APK.
+        type: string
+        required: true
+
+jobs:
+  apk:
+    name: Signed APK
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 30.0.14904198
+    steps:
+      - uses: actions/checkout@v4
+      - name: Name the APK
+        id: name
+        env:
+          REQUESTED: ${{ inputs.apk-name }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            name="$REQUESTED"
+          else
+            version=$(awk -F'"' '$1 == "version = " { print $2; exit }' Cargo.toml)
+            name="tsundoku-$version-${GITHUB_SHA::7}.apk"
+          fi
+          echo "apk=$name" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-release
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK and cargo-ndk
+        run: |
+          sdkmanager --install "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+      - name: Write the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::Add the ANDROID_KEYSTORE_BASE64 secret (see README)"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Build the release APK
+        working-directory: android
+        env:
+          TSUNDOKU_KEYSTORE: ${{ runner.temp }}/release.jks
+          TSUNDOKU_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TSUNDOKU_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TSUNDOKU_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "../${{ steps.name.outputs.apk }}"
+      - name: Check the signature
+        run: |
+          apksigner=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)/apksigner
+          "$apksigner" verify --print-certs "${{ steps.name.outputs.apk }}"
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: ${{ steps.name.outputs.apk }}
+          if-no-files-found: error

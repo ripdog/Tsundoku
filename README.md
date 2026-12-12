@@ -575,19 +575,22 @@ Then update the AUR: in `packaging/aur`, run `updpkgsums` and
 repository.
 
 **Android signing.** Release APKs must always be signed with the same key, or they won't
-install over earlier versions. Make a key once and keep it safe (a backup outside the
-repository):
+install over earlier versions. Make the key once, and store it as GitHub secrets, with:
 
 ```bash
-keytool -genkeypair -keystore tsundoku-release.jks -alias tsundoku -keyalg RSA -keysize 4096 -validity 10000
+packaging/android/setup-signing.sh
 ```
 
-Then add these repository secrets on GitHub: `ANDROID_KEYSTORE_BASE64` (the output of
-`base64 -w0 tsundoku-release.jks`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
-(`tsundoku`) and `ANDROID_KEY_PASSWORD`. To sign a local build, set the same values as
-`TSUNDOKU_KEYSTORE` (the file's path), `TSUNDOKU_KEYSTORE_PASSWORD`, `TSUNDOKU_KEY_ALIAS`
-and `TSUNDOKU_KEY_PASSWORD`, in the environment or `~/.gradle/gradle.properties`, and run
-`./gradlew assembleRelease`; without them the release APK is unsigned.
+It asks for a password, makes `~/.android/tsundoku-release.jks` (or reuses it) and sets the
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD` secrets. Back up the keystore and its password outside the repository.
+
+With the secrets in place, every push to `master` builds a signed APK (the *Android release
+APK* workflow; download it from the run's artifacts), as does *Run workflow* on that page, and
+each tagged release attaches one. To sign a local build, set `TSUNDOKU_KEYSTORE` (the file's
+path), `TSUNDOKU_KEYSTORE_PASSWORD`, `TSUNDOKU_KEY_ALIAS` and `TSUNDOKU_KEY_PASSWORD`, in the
+environment or `~/.gradle/gradle.properties`, and run `./gradlew assembleRelease`; without them
+the release APK is unsigned.
 
 ## License
 
