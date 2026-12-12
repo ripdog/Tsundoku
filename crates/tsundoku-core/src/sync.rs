@@ -215,14 +215,14 @@ pub async fn sync_now(library: &SharedLibrary) -> Result<Option<SyncReport>, Syn
         return Ok(None);
     };
     let settings = ConfigSettings::new().map_err(|e| SyncError::KeyStore(e.to_string()))?;
-    let connection = Connection::connect(
+    let mut connection = Connection::connect(
         &vault.membership.relay,
         &vault.membership.relay_fingerprint,
         Auth::Device(&vault.identity),
     )
     .await?;
     let report =
-        tsundoku_sync::sync_once(&connection, &vault.key, library, Some(&settings)).await?;
+        tsundoku_sync::sync_once(&mut connection, &vault.key, library, Some(&settings)).await?;
     Ok(Some(report))
 }
 

@@ -5,6 +5,8 @@ services:
   relay:
     image: ghcr.io/ripdog/tsundoku-relay:latest
     restart: unless-stopped
+    # One person's devices need little; this caps the damage of a connection flood.
+    mem_limit: 1g
     ports:
       - "7443:7443"
     volumes:

@@ -64,6 +64,8 @@ rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
 tokio-util = { version = "0.7.20", features = ["codec"] }
 zeroize = "1.9.2"
+# Recovery passphrase strength (offline guessing against the relay's copy).
+zxcvbn = { version = "3.1.2", default-features = false }
 
 # Desktop app (needs Qt 6 development files)
 cxx = "1.0.206"

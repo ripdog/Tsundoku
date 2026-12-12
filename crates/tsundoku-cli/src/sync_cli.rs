@@ -89,6 +89,9 @@ fn describe(report: &SyncReport) -> String {
     if report.settings_changed {
         parts.push("settings updated".to_string());
     }
+    if report.rejected > 0 {
+        parts.push(format!("{} changes skipped", report.rejected));
+    }
     if parts.is_empty() {
         "Already up to date".to_string()
     } else {
@@ -96,10 +99,17 @@ fn describe(report: &SyncReport) -> String {
     }
 }
 
+fn show(console: &Console, report: &SyncReport) {
+    console.success(&describe(report));
+    if let Some(warning) = report.rejected_warning() {
+        console.warning(&warning);
+    }
+}
+
 async fn sync_now(console: &Console) -> Result<()> {
     let library = open_library()?;
     match core_sync::sync_now(&library).await? {
-        Some(report) => console.success(&describe(&report)),
+        Some(report) => show(console, &report),
         None => console.info("Sync is not set up on this device. Run `tsundoku sync join`."),
     }
     Ok(())
@@ -111,6 +121,9 @@ pub async fn auto_sync(console: &Console, library: &SharedLibrary) -> bool {
         Ok(Some(report)) => {
             if report.changed_here() || report.pushed > 0 {
                 console.info(&format!("Sync: {}", describe(&report)));
+            }
+            if let Some(warning) = report.rejected_warning() {
+                console.warning(&warning);
             }
             report.settings_changed
         }
@@ -284,14 +297,25 @@ async fn remove(console: &Console, which: &str) -> Result<()> {
 
 async fn recovery(console: &Console) -> Result<()> {
     let vault = require_vault().await?;
-    console.info("The passphrase protects a copy of the vault key kept on the relay. Use a long one you won't forget.");
-    let first = read_secret("New recovery passphrase: ")?;
-    let second = read_secret("Repeat it: ")?;
-    if *first != *second {
-        bail!("The passphrases don't match");
-    }
+    console.info("The passphrase protects a copy of the vault key kept on the relay. Use a long one you won't forget, or leave it empty to have one generated.");
+    let first = read_secret("New recovery passphrase (empty to generate one): ")?;
+    let passphrase = if first.is_empty() {
+        let generated = setup::generate_passphrase()?;
+        console.info("Your recovery passphrase (write it down; it is not shown again):");
+        println!("{}", generated.as_str());
+        generated
+    } else {
+        if let Some(problem) = setup::passphrase_problem(&first) {
+            bail!(problem);
+        }
+        let second = read_secret("Repeat it: ")?;
+        if *first != *second {
+            bail!("The passphrases don't match");
+        }
+        first
+    };
     console.step("Protecting the vault key (this takes a few seconds)...");
-    setup::set_recovery_passphrase(&vault, &first).await?;
+    setup::set_recovery_passphrase(&vault, &passphrase).await?;
     console.success("Recovery passphrase set");
     Ok(())
 }

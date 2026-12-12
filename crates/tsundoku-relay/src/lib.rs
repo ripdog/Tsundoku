@@ -8,27 +8,36 @@
 pub mod store;
 
 use futures::StreamExt;
+use std::collections::HashMap;
 use std::io::Write;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use store::Store;
+use store::{Access, Store};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::broadcast;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 use tokio_rustls::TlsAcceptor;
 use tsundoku_sync::crypto::{IdentitySecret, cbor, from_cbor, now_ms, random_bytes, ticket_hash};
 use tsundoku_sync::protocol::{
-    AuthReply, BLOB_BUDGET, ClientAuth, ClientHello, MAX_OPS, PROTOCOL_VERSION, Request,
-    RequestBody, ResponseBody, ServerHello, ServerMessage, Welcome, enrol_message, purpose,
+    AuthReply, BLOB_BUDGET, ClientAuth, ClientHello, MAX_OPS, PENDING_LIFETIME_MS,
+    PROTOCOL_VERSION, Request, RequestBody, ResponseBody, ServerHello, ServerMessage, Welcome,
+    enrol_message, purpose,
 };
 use tsundoku_sync::transport::{self, Frames};
-use tsundoku_sync::{Fingerprint, Identity, JoinCode, SyncError};
+use tsundoku_sync::{Fingerprint, Identity, JoinCode, RelayAuthKey, SyncError};
 
 /// How long a connection may take to authenticate.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Longest device name kept.
 const MAX_NAME: usize = 100;
+/// Most connections still authenticating at once, from anywhere.
+const MAX_HANDSHAKES: usize = 64;
+/// Most connections still authenticating at once from one address. (Behind Docker's
+/// userland proxy every peer has the same address, so this stays generous.)
+const MAX_HANDSHAKES_PER_IP: usize = 16;
+/// Most authenticated sessions at once. One person's devices need a handful.
+const MAX_SESSIONS: usize = 256;
 
 /// Errors from the relay.
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +73,60 @@ pub struct Relay {
     store: Arc<Mutex<Store>>,
     acceptor: TlsAcceptor,
     heads: broadcast::Sender<u64>,
+    limits: Limits,
+}
+
+/// Caps on concurrent connections, so a flood of unauthenticated ones cannot
+/// exhaust memory or starve devices of CPU.
+struct Limits {
+    handshakes: Arc<Semaphore>,
+    sessions: Arc<Semaphore>,
+    per_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl Limits {
+    fn new() -> Self {
+        Self {
+            handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
+            sessions: Arc::new(Semaphore::new(MAX_SESSIONS)),
+            per_ip: Arc::default(),
+        }
+    }
+
+    /// A handshake slot for `ip`, or `None` if the relay is full.
+    fn handshake(&self, ip: IpAddr) -> Option<HandshakeSlot> {
+        let permit = Arc::clone(&self.handshakes).try_acquire_owned().ok()?;
+        let mut counts = self.per_ip.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = counts.entry(ip).or_default();
+        if *count >= MAX_HANDSHAKES_PER_IP {
+            return None;
+        }
+        *count += 1;
+        Some(HandshakeSlot {
+            _permit: permit,
+            ip,
+            per_ip: Arc::clone(&self.per_ip),
+        })
+    }
+}
+
+/// Held while a connection authenticates.
+struct HandshakeSlot {
+    _permit: OwnedSemaphorePermit,
+    ip: IpAddr,
+    per_ip: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl Drop for HandshakeSlot {
+    fn drop(&mut self) {
+        let mut counts = self.per_ip.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(&self.ip) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.ip);
+            }
+        }
+    }
 }
 
 impl Relay {
@@ -91,6 +154,7 @@ impl Relay {
             store: Arc::new(Mutex::new(store)),
             acceptor: TlsAcceptor::from(config),
             heads: broadcast::channel(16).0,
+            limits: Limits::new(),
         })
     }
 
@@ -122,14 +186,28 @@ impl Relay {
     /// Accepts connections until the listener fails.
     pub async fn serve(self: Arc<Self>, listener: TcpListener, log: Log) -> Result<(), RelayError> {
         loop {
-            let (stream, peer) = listener.accept().await.map_err(|source| RelayError::Io {
-                context: "Failed to accept a connection".to_string(),
-                source,
-            })?;
+            let (stream, peer) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                // Out of file descriptors and the like: wait rather than give up.
+                Err(error) if is_transient(&error) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                Err(source) => {
+                    return Err(RelayError::Io {
+                        context: "Failed to accept a connection".to_string(),
+                        source,
+                    });
+                }
+            };
+            // Full: drop the connection before doing any work for it.
+            let Some(slot) = self.limits.handshake(peer.ip()) else {
+                continue;
+            };
             let relay = Arc::clone(&self);
             let log = Arc::clone(&log);
             tokio::spawn(async move {
-                if let Err(error) = relay.connection(stream, peer, &log).await {
+                if let Err(error) = relay.connection(stream, peer, slot, &log).await {
                     log(&format!("{peer}: {error}"));
                 }
             });
@@ -159,6 +237,7 @@ impl Relay {
         &self,
         stream: TcpStream,
         peer: SocketAddr,
+        slot: HandshakeSlot,
         log: &Log,
     ) -> Result<(), RelayError> {
         let _ = stream.set_nodelay(true);
@@ -174,15 +253,22 @@ impl Relay {
             let binding = transport::binding(tls.get_ref().1)?;
             let mut frames = transport::frames(tls);
             let device = self.authenticate(&mut frames, &binding, peer, log).await?;
-            Ok::<_, RelayError>((frames, device))
+            Ok::<_, RelayError>((frames, device, binding))
         };
-        let (mut frames, device) = match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
-            Ok(result) => result?,
-            Err(_) => return Ok(()),
-        };
+        let (mut frames, device, binding) =
+            match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
+                Ok(result) => result?,
+                Err(_) => return Ok(()),
+            };
+        drop(slot);
         let Some(device) = device else {
             return Ok(());
         };
+        let Ok(_session) = Arc::clone(&self.limits.sessions).try_acquire_owned() else {
+            log(&format!("{peer}: refused: too many sessions"));
+            return Ok(());
+        };
+        transport::authenticated(&mut frames);
 
         let mut heads = self.heads.subscribe();
         loop {
@@ -195,7 +281,7 @@ impl Relay {
                     })?;
                     let request: Request = transport::decode(&frame)?;
                     let id = request.id;
-                    let result = self.handle(&device, request.body).await;
+                    let result = self.handle(&device, &binding, request.body).await;
                     let result = result.map_err(|error| error.to_string());
                     transport::send(&mut frames, &ServerMessage::Response { id, result }).await?;
                 }
@@ -241,7 +327,7 @@ impl Relay {
         };
 
         let now = now_ms();
-        let outcome = match auth {
+        let outcome: Result<(Fingerprint, Access), String> = match auth {
             ClientAuth::Device {
                 identity,
                 signature,
@@ -252,16 +338,16 @@ impl Relay {
                     .is_err()
                 {
                     Err("Authentication failed".to_string())
-                } else if self
-                    .db(move |store| store.check_device(&device, now))
-                    .await?
-                {
-                    Ok(device)
                 } else {
-                    Err(
-                        "This device is not part of the vault (it was removed, or never joined)"
-                            .to_string(),
-                    )
+                    match self
+                        .db(move |store| store.check_device(&device, now, PENDING_LIFETIME_MS))
+                        .await?
+                    {
+                        Some(access) => Ok((device, access)),
+                        None => Err("This device is not part of the vault (it was removed, \
+                                     never finished joining, or never joined)"
+                            .to_string()),
+                    }
                 }
             }
             ClientAuth::Enrol {
@@ -291,7 +377,7 @@ impl Relay {
                         .await?;
                     if enrolled {
                         log(&format!("{peer}: enrolled device {}", device.short()));
-                        Ok(device)
+                        Ok((device, Access::Pending))
                     } else {
                         Err("That code was already used or has expired; make a new one".to_string())
                     }
@@ -300,14 +386,18 @@ impl Relay {
         };
 
         match outcome {
-            Ok(device) => {
-                let (vault, head) = self.db(|store| Ok((store.vault()?, store.head()?))).await?;
+            Ok((device, access)) => {
+                let (vault, auth_key, head) = self
+                    .db(|store| Ok((store.vault()?, store.auth_key()?, store.head()?)))
+                    .await?;
                 transport::send(
                     frames,
                     &AuthReply::Welcome(Welcome {
                         device,
                         vault,
                         head,
+                        member: access == Access::Member,
+                        needs_auth_key: vault.is_some() && auth_key.is_none(),
                     }),
                 )
                 .await?;
@@ -324,21 +414,57 @@ impl Relay {
     async fn handle(
         &self,
         device: &Fingerprint,
+        binding: &[u8; 32],
         body: RequestBody,
     ) -> Result<ResponseBody, RelayError> {
         // A device removed mid-session loses access at its next request.
         let current = *device;
-        if !self
-            .db(move |store| store.check_device(&current, now_ms()))
+        let Some(access) = self
+            .db(move |store| store.check_device(&current, now_ms(), PENDING_LIFETIME_MS))
             .await?
-        {
-            return Err(RelayError::Store(store::StoreError::Conflict(
-                "This device was removed from the vault".to_string(),
-            )));
+        else {
+            return Err(conflict(
+                "This device was removed from the vault, or took too long to join".to_string(),
+            ));
+        };
+        // Enrolling is not membership: until a device shows it holds the vault key, it
+        // may only claim an empty relay, prove it, or fetch the recovery data.
+        let allowed_while_pending = matches!(
+            body,
+            RequestBody::ClaimVault { .. }
+                | RequestBody::ProveVault { .. }
+                | RequestBody::GetRecovery
+        );
+        if access == Access::Pending && !allowed_while_pending {
+            return Err(conflict(
+                "This device has not shown that it holds the vault key".to_string(),
+            ));
         }
         match body {
-            RequestBody::ClaimVault { key_id } => {
-                self.db(move |store| store.claim_vault(key_id)).await?;
+            RequestBody::ClaimVault { key_id, auth_key } => {
+                let device = *device;
+                self.db(move |store| store.claim_vault(&device, access, key_id, &auth_key))
+                    .await?;
+                Ok(ResponseBody::Done)
+            }
+            RequestBody::ProveVault { proof } => {
+                let auth_key = self.db(|store| store.auth_key()).await?.ok_or_else(|| {
+                    conflict(
+                        "This relay cannot check vault membership yet: sync a device that is \
+                         already in the vault, then try again"
+                            .to_string(),
+                    )
+                })?;
+                if RelayAuthKey::from_bytes(&auth_key)
+                    .verify(binding, device, &proof)
+                    .is_err()
+                {
+                    return Err(conflict(
+                        "This device does not hold this relay's vault key".to_string(),
+                    ));
+                }
+                let device = *device;
+                self.db(move |store| store.make_member(&device)).await?;
                 Ok(ResponseBody::Done)
             }
             RequestBody::PushOps { ops } => {
@@ -412,6 +538,17 @@ impl Relay {
             )),
         }
     }
+}
+
+fn is_transient(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::ConnectionAborted
+            | ErrorKind::ConnectionReset
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+    ) || matches!(error.raw_os_error(), Some(23 | 24)) // ENFILE, EMFILE
 }
 
 fn conflict(message: String) -> RelayError {

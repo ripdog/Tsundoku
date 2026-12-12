@@ -37,8 +37,10 @@ enum Command {
         /// The address devices will connect to, as `host:port`.
         #[arg(long, env = "TSUNDOKU_RELAY_ADDRESS")]
         address: String,
-        /// Hours until the code expires.
-        #[arg(long, default_value_t = 24)]
+        /// Hours until the code expires. Keep it short: until it is used, whoever
+        /// holds the code can fetch the relay's copy of the vault key (protected by
+        /// the recovery passphrase) and try to guess the passphrase.
+        #[arg(long, default_value_t = 1)]
         hours: u64,
     },
     /// Shows the relay's fingerprint and enrolled devices.
@@ -78,7 +80,8 @@ async fn main() -> Result<()> {
             let code = relay.invite(&address, Duration::from_secs(hours * 3600))?;
             println!("{}", code.encode()?.as_str());
             eprintln!(
-                "\nOne-time setup code, valid for {hours} hours. On the device, run:\n  tsundoku sync join <code>\nor paste it under Settings → Sync in the desktop app."
+                "\nOne-time setup code, valid for {hours} hour{}. On the device, run:\n  tsundoku sync join <code>\nor paste it under Settings → Sync in the desktop app.",
+                if hours == 1 { "" } else { "s" }
             );
         }
         Command::Info => {

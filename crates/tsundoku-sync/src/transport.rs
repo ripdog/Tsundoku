@@ -8,7 +8,7 @@
 
 use crate::SyncError;
 use crate::crypto::{cbor, from_cbor};
-use crate::protocol::{EXPORTER_LABEL, MAX_FRAME};
+use crate::protocol::{EXPORTER_LABEL, MAX_FRAME, MAX_HANDSHAKE_FRAME};
 use futures::{SinkExt, StreamExt};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -115,12 +115,19 @@ pub fn binding<D>(connection: &rustls::ConnectionCommon<D>) -> Result<[u8; 32], 
 /// A framed connection carrying CBOR messages.
 pub type Frames<S> = Framed<S, LengthDelimitedCodec>;
 
-/// Frames a stream.
+/// Frames a stream for the handshake. Frames are capped at [`MAX_HANDSHAKE_FRAME`]
+/// (the codec reserves a frame's whole length as soon as it reads it), until
+/// [`authenticated`] lifts the cap.
 pub fn frames<S: AsyncRead + AsyncWrite>(stream: S) -> Frames<S> {
     let codec = LengthDelimitedCodec::builder()
-        .max_frame_length(MAX_FRAME)
+        .max_frame_length(MAX_HANDSHAKE_FRAME)
         .new_codec();
     Framed::new(stream, codec)
+}
+
+/// Allows frames up to [`MAX_FRAME`], once the peer is authenticated.
+pub fn authenticated<S>(frames: &mut Frames<S>) {
+    frames.codec_mut().set_max_frame_length(MAX_FRAME);
 }
 
 /// Sends one message.

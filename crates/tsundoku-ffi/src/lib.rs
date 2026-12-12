@@ -384,6 +384,11 @@ impl Tsundoku {
         respond(self.app.block_on(self.app.sync().remove(&fingerprint)))
     }
 
+    /// A random recovery passphrase to offer.
+    pub fn sync_generate_passphrase(&self) -> String {
+        respond(self.app.sync().generate_passphrase())
+    }
+
     /// Sets the recovery passphrase.
     pub fn sync_set_recovery(&self, passphrase: String) -> String {
         let passphrase = Zeroizing::new(passphrase);

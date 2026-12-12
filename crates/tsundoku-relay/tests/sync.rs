@@ -7,14 +7,17 @@ use std::time::Duration;
 use tsundoku_relay::Relay;
 use tsundoku_store::{Library, NewTranslation, NovelKey, ReadingPosition, Segment, SharedLibrary};
 use tsundoku_sync::client::{Auth, Connection};
+use tsundoku_sync::protocol::SealedOp;
 use tsundoku_sync::setup;
 use tsundoku_sync::{
     Fingerprint, Identity, JoinCode, JoinKind, Joining, SettingsBridge, SyncError, SyncEvent,
-    Syncer, Vault, sync_once,
+    Syncer, Vault, VaultKey, sync_once,
 };
 
 /// A distinctive original text, to check the relay never stores it in the clear.
 const SECRET_TEXT: &str = "誰にも読まれてはいけない本文";
+/// A recovery passphrase strong enough to be accepted.
+const STRONG_PASSPHRASE: &str = "vellum otter quarry nimbus fjord saffron";
 
 struct TestRelay {
     relay: Arc<Relay>,
@@ -95,7 +98,7 @@ struct Device {
 
 impl Device {
     async fn sync(&self) -> tsundoku_sync::SyncReport {
-        let connection = Connection::connect(
+        let mut connection = Connection::connect(
             &self.vault.membership.relay,
             &self.vault.membership.relay_fingerprint,
             Auth::Device(&self.vault.identity),
@@ -103,7 +106,7 @@ impl Device {
         .await
         .unwrap();
         sync_once(
-            &connection,
+            &mut connection,
             &self.vault.key,
             &self.library,
             Some(self.settings.as_ref() as &dyn SettingsBridge),
@@ -318,12 +321,15 @@ async fn a_lost_vault_is_recovered_with_the_passphrase() {
     let a = join(&relay.setup_code(), "laptop", MemorySettings::with(&[])).await;
     a.library.blocking(write_chapter);
     a.sync().await;
-    assert!(
-        setup::set_recovery_passphrase(&a.vault, "short")
-            .await
-            .is_err()
-    );
-    setup::set_recovery_passphrase(&a.vault, "a long recovery passphrase")
+    for weak in ["short", "a long recovery passphrase"] {
+        assert!(
+            setup::set_recovery_passphrase(&a.vault, weak)
+                .await
+                .is_err(),
+            "{weak} is refused"
+        );
+    }
+    setup::set_recovery_passphrase(&a.vault, STRONG_PASSPHRASE)
         .await
         .unwrap();
 
@@ -336,10 +342,7 @@ async fn a_lost_vault_is_recovered_with_the_passphrase() {
         joining.finish(Some("the wrong passphrase")).await,
         Err(SyncError::WrongPassphrase)
     ));
-    let vault = joining
-        .finish(Some("a long recovery passphrase"))
-        .await
-        .unwrap();
+    let vault = joining.finish(Some(STRONG_PASSPHRASE)).await.unwrap();
     assert_eq!(vault.key.id(), a.vault.key.id());
     let c = Device {
         vault: Arc::new(vault),
@@ -408,4 +411,191 @@ async fn background_syncers_deliver_changes_within_seconds() {
     b.library.blocking(|library| {
         assert!(library.novel(&novel()).unwrap().is_some());
     });
+}
+
+/// Enrols a fresh identity with `code`'s ticket, as someone holding only a setup code.
+async fn enrol_with(code: &JoinCode, identity: &Identity) -> Connection {
+    Connection::connect(
+        &code.relay,
+        &code.relay_fingerprint,
+        Auth::Enrol {
+            identity,
+            name: "stranger",
+            ticket: code.ticket,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn refused<T: std::fmt::Debug>(result: Result<T, SyncError>) -> bool {
+    matches!(result, Err(SyncError::Refused(_)))
+}
+
+#[tokio::test]
+async fn a_setup_code_without_the_vault_key_grants_no_access() {
+    let relay = start_relay().await;
+    let a = join(&relay.setup_code(), "laptop", MemorySettings::with(&[])).await;
+    a.library.blocking(write_chapter);
+    a.sync().await;
+    setup::set_recovery_passphrase(&a.vault, STRONG_PASSPHRASE)
+        .await
+        .unwrap();
+
+    // Someone with a leaked setup code enrols, but cannot show they hold the vault key.
+    let stranger = Identity::generate().unwrap();
+    let mut connection = enrol_with(&relay.setup_code(), &stranger).await;
+    assert!(!connection.welcome().member);
+    assert!(refused(connection.pull_ops(0, 10).await));
+    assert!(refused(
+        connection
+            .push_ops(vec![SealedOp {
+                device: "victim".to_string(),
+                seq: 1,
+                data: vec![0; 64],
+            }])
+            .await
+    ));
+    assert!(refused(connection.get_blobs(vec![]).await));
+    assert!(refused(connection.missing_blobs(vec![]).await));
+    assert!(refused(connection.put_blobs(vec![]).await));
+    assert!(refused(connection.devices().await));
+    assert!(refused(connection.create_invite().await));
+    assert!(refused(connection.set_recovery(vec![1, 2, 3]).await));
+    assert!(refused(
+        connection.remove_device(a.vault.membership.device).await
+    ));
+    // Claiming the relay for another vault, or proving with another key, fails too.
+    let other = VaultKey::generate().unwrap();
+    assert!(refused(connection.claim_vault(&other).await));
+    assert!(refused(connection.prove_vault(&other).await));
+    // What it may do is fetch the recovery data, which only the passphrase opens.
+    assert!(connection.recovery().await.unwrap().is_some());
+    assert!(!connection.welcome().member);
+
+    // The stranger never shows up as a device, and the vault still syncs.
+    let names: Vec<String> = setup::devices(&a.vault)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|device| device.name)
+        .collect();
+    assert_eq!(names, vec!["laptop"]);
+    let (pairing, _) = setup::pairing_code(&a.vault).await.unwrap();
+    let b = join(&pairing, "phone", MemorySettings::with(&[])).await;
+    let report = b.sync().await;
+    assert!(report.applied > 0);
+    assert_eq!(report.rejected, 0);
+}
+
+#[tokio::test]
+async fn a_device_with_the_vault_key_becomes_a_member_by_proving_it() {
+    let relay = start_relay().await;
+    let a = join(&relay.setup_code(), "laptop", MemorySettings::with(&[])).await;
+
+    // A setup code plus the vault key (as recovery would give it) is enough.
+    let newcomer = Identity::generate().unwrap();
+    let mut connection = enrol_with(&relay.setup_code(), &newcomer).await;
+    assert!(!connection.welcome().member);
+    connection.join_vault(&a.vault.key).await.unwrap();
+    assert!(connection.welcome().member);
+    connection.pull_ops(0, 10).await.unwrap();
+
+    // Membership lasts: the next session starts as a member.
+    let again = Connection::connect(
+        &relay.address,
+        &relay.relay.fingerprint(),
+        Auth::Device(&newcomer),
+    )
+    .await
+    .unwrap();
+    assert!(again.welcome().member);
+}
+
+#[tokio::test]
+async fn ops_that_fail_authentication_are_skipped_not_fatal() {
+    let relay = start_relay().await;
+    let a = join(&relay.setup_code(), "laptop", MemorySettings::with(&[])).await;
+    a.library.blocking(write_chapter);
+    a.sync().await;
+
+    // Something other than a vault device puts ops on the relay (here, straight into
+    // its database): one sealed with another key, one that is plain junk.
+    let other = VaultKey::generate().unwrap();
+    {
+        let mut store =
+            tsundoku_relay::store::Store::open(&relay.dir.path().join("relay.sqlite3")).unwrap();
+        store
+            .push_ops(&[
+                SealedOp {
+                    device: "intruder".to_string(),
+                    seq: 1,
+                    data: other.seal(b"op", b"{}").unwrap(),
+                },
+                SealedOp {
+                    device: "intruder".to_string(),
+                    seq: 2,
+                    data: vec![1; 80],
+                },
+            ])
+            .unwrap();
+    }
+
+    let (pairing, _) = setup::pairing_code(&a.vault).await.unwrap();
+    let b = join(&pairing, "phone", MemorySettings::with(&[])).await;
+    let report = b.sync().await;
+    assert_eq!(report.rejected, 2);
+    assert!(report.applied > 0);
+    assert!(report.rejected_warning().is_some());
+    b.library.blocking(|library| {
+        assert!(library.novel(&novel()).unwrap().is_some());
+    });
+
+    // Later changes still arrive; the skipped ops are not read again.
+    a.library.blocking(|library| {
+        library
+            .set_novel_info(
+                &novel(),
+                Some("無職転生"),
+                Some("Jobless Reincarnation"),
+                None,
+                None,
+            )
+            .unwrap();
+    });
+    a.sync().await;
+    let report = b.sync().await;
+    assert_eq!(report.rejected, 0);
+    assert!(report.applied > 0);
+}
+
+#[tokio::test]
+async fn oversized_frames_before_authentication_are_refused() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let relay = start_relay().await;
+    let tcp = tokio::net::TcpStream::connect(&relay.address)
+        .await
+        .unwrap();
+    let name = rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+    let mut tls =
+        tokio_rustls::TlsConnector::from(tsundoku_sync::transport::client_config().unwrap())
+            .connect(name, tcp)
+            .await
+            .unwrap();
+    // A frame header announcing 1 MiB, far over the handshake limit: the relay hangs up
+    // without waiting for (or reserving room for) the rest.
+    tls.write_all(&(1024u32 * 1024).to_be_bytes())
+        .await
+        .unwrap();
+    tls.flush().await.unwrap();
+    let mut buffer = [0u8; 16];
+    let read = tokio::time::timeout(Duration::from_secs(5), tls.read(&mut buffer))
+        .await
+        .expect("the relay closed the connection");
+    assert!(matches!(read, Ok(0) | Err(_)));
+
+    // And it still serves devices.
+    let a = join(&relay.setup_code(), "laptop", MemorySettings::with(&[])).await;
+    a.sync().await;
 }

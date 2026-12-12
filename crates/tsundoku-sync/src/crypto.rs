@@ -4,6 +4,8 @@
 //!   (HKDF-SHA-512). Every envelope carries a suite id and key id.
 //! - Identities (devices and the relay) sign with ML-DSA-87 and ECDSA P-384 together;
 //!   both signatures must verify.
+//! - Devices prove to the relay that they hold the vault key with HMAC-SHA-512 under a
+//!   separate subkey (the relay auth key), over the TLS session binding.
 //!
 //! Nothing here relies on X25519, Ed25519 or P-256.
 
@@ -68,6 +70,7 @@ pub struct VaultKey {
     secret: Zeroizing<[u8; 32]>,
     content: Zeroizing<[u8; 32]>,
     blob_ids: Zeroizing<[u8; 64]>,
+    relay_auth: Zeroizing<[u8; 32]>,
     id: KeyId,
 }
 
@@ -100,12 +103,19 @@ impl VaultKey {
             "tsundoku vault blob id key v1",
             blob_ids.as_mut(),
         )?;
+        let mut relay_auth = Zeroizing::new([0u8; 32]);
+        hkdf(
+            secret.as_ref(),
+            "tsundoku vault relay auth key v1",
+            relay_auth.as_mut(),
+        )?;
         let mut id = [0u8; KEY_ID_LEN];
         hkdf(secret.as_ref(), "tsundoku vault key id v1", &mut id)?;
         Ok(Self {
             secret,
             content,
             blob_ids,
+            relay_auth,
             id: KeyId(id),
         })
     }
@@ -130,6 +140,19 @@ impl VaultKey {
         open_with(&self.content, self.id, context, envelope)
     }
 
+    /// The relay auth key: given to the relay when a device claims it, so the relay can
+    /// check [`VaultKey::membership_proof`]s. It is a one-way subkey, so the relay learns
+    /// nothing that opens content.
+    pub fn relay_auth_key(&self) -> RelayAuthKey {
+        RelayAuthKey(self.relay_auth.clone())
+    }
+
+    /// Proves to the relay that `device` holds this vault key, for the TLS session with
+    /// exporter value `binding` (so the proof cannot be replayed in another session).
+    pub fn membership_proof(&self, binding: &[u8; 32], device: &Fingerprint) -> MembershipProof {
+        self.relay_auth_key().prove(binding, device)
+    }
+
     /// The relay's name for a blob: a keyed hash of its content hash, so the relay
     /// cannot tell whether two vaults hold the same chapter.
     pub fn blob_id(&self, content_hash: &str) -> BlobId {
@@ -138,6 +161,67 @@ impl VaultKey {
         let mut id = [0u8; 32];
         id.copy_from_slice(&tag.as_ref()[..32]);
         BlobId(id)
+    }
+}
+
+/// The key a relay checks vault membership proofs with (see [`VaultKey::relay_auth_key`]).
+#[derive(Clone)]
+pub struct RelayAuthKey(Zeroizing<[u8; 32]>);
+
+impl fmt::Debug for RelayAuthKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RelayAuthKey(..)")
+    }
+}
+
+impl RelayAuthKey {
+    /// Rebuilds a key from its 32 bytes, as the relay stored them.
+    pub fn from_bytes(bytes: &[u8; 32]) -> Self {
+        Self(Zeroizing::new(*bytes))
+    }
+
+    /// The raw key, for the relay to store.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    fn hmac_key(&self) -> hmac::Key {
+        hmac::Key::new(hmac::HMAC_SHA512, self.0.as_ref())
+    }
+
+    fn prove(&self, binding: &[u8; 32], device: &Fingerprint) -> MembershipProof {
+        let tag = hmac::sign(&self.hmac_key(), &proof_message(binding, device));
+        let mut proof = [0u8; 64];
+        proof.copy_from_slice(tag.as_ref());
+        MembershipProof(proof)
+    }
+
+    /// Checks a proof made by [`VaultKey::membership_proof`] (in constant time).
+    pub fn verify(
+        &self,
+        binding: &[u8; 32],
+        device: &Fingerprint,
+        proof: &MembershipProof,
+    ) -> Result<(), SyncError> {
+        hmac::verify(&self.hmac_key(), &proof_message(binding, device), &proof.0)
+            .map_err(|_| SyncError::BadSignature)
+    }
+}
+
+fn proof_message(binding: &[u8; 32], device: &Fingerprint) -> Vec<u8> {
+    let mut message = b"tsundoku vault membership v1\0".to_vec();
+    message.extend_from_slice(binding);
+    message.extend_from_slice(&device.0);
+    message
+}
+
+/// A device's proof that it holds the vault key, for one session.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembershipProof(#[serde(with = "serde_bytes")] pub [u8; 64]);
+
+impl fmt::Debug for MembershipProof {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MembershipProof(..)")
     }
 }
 
@@ -593,6 +677,38 @@ mod tests {
         assert_ne!(key.blob_id("abc"), key.blob_id("abd"));
         let sealed = key.seal(b"x", b"data").unwrap();
         assert_eq!(again.open(b"x", &sealed).unwrap(), b"data");
+    }
+
+    #[test]
+    fn membership_proofs_need_the_vault_key_and_bind_the_session() {
+        let key = VaultKey::generate().unwrap();
+        let auth = key.relay_auth_key();
+        let device = Fingerprint([4; 32]);
+        let proof = key.membership_proof(&[1; 32], &device);
+        auth.verify(&[1; 32], &device, &proof).unwrap();
+        assert!(
+            auth.verify(&[2; 32], &device, &proof).is_err(),
+            "other session"
+        );
+        assert!(
+            auth.verify(&[1; 32], &Fingerprint([5; 32]), &proof)
+                .is_err(),
+            "other device"
+        );
+        let other = VaultKey::generate().unwrap();
+        assert!(
+            auth.verify(
+                &[1; 32],
+                &device,
+                &other.membership_proof(&[1; 32], &device)
+            )
+            .is_err()
+        );
+        assert_ne!(
+            auth.as_bytes(),
+            &*key.to_bytes(),
+            "the relay never gets the vault key"
+        );
     }
 
     #[test]

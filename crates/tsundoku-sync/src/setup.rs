@@ -4,9 +4,12 @@ use crate::Fingerprint;
 use crate::SyncError;
 use crate::client::{Auth, Connection};
 use crate::code::JoinCode;
-use crate::crypto::{Identity, VaultKey, unwrap_with_passphrase, wrap_with_passphrase};
+use crate::crypto::{
+    Identity, VaultKey, random_bytes, unwrap_with_passphrase, wrap_with_passphrase,
+};
 use crate::keys::{Membership, SecretsLocation, Vault};
 use crate::protocol::DeviceInfo;
+use zeroize::Zeroizing;
 
 /// A device part-way through joining: enrolled on the relay, but not yet holding
 /// the vault key if it came from a setup code for an existing vault.
@@ -78,11 +81,12 @@ impl Joining {
     ///
     /// Returns the vault, not yet saved: save it with [`crate::keys::KeyStore::save`].
     pub async fn finish(&mut self, passphrase: Option<&str>) -> Result<Vault, SyncError> {
-        let key = match self.kind() {
+        let kind = self.kind();
+        let key = match kind {
             JoinKind::Paired => self.key.take().ok_or(SyncError::WrongKey)?,
             JoinKind::NewVault => {
                 let key = VaultKey::generate()?;
-                self.connection.claim_vault(key.id()).await?;
+                self.connection.claim_vault(&key).await?;
                 key
             }
             JoinKind::NeedsRecovery => {
@@ -108,6 +112,14 @@ impl Joining {
                 key
             }
         };
+        // Enrolling only made this device pending; show the relay it holds the key.
+        if let Err(error) = self.connection.join_vault(&key).await {
+            if kind == JoinKind::Paired {
+                // Keep the key so finishing can be retried.
+                self.key = Some(key);
+            }
+            return Err(error);
+        }
         let identity = Identity::from_secret(self.identity.secret().clone())?;
         Ok(Vault {
             membership: Membership {
@@ -146,13 +158,54 @@ pub async fn pairing_code(vault: &Vault) -> Result<(JoinCode, u64), SyncError> {
     Ok((code, expires_ms))
 }
 
-/// Stores the vault key on the relay, wrapped with a passphrase, so the vault can be
-/// recovered if every device is lost.
-pub async fn set_recovery_passphrase(vault: &Vault, passphrase: &str) -> Result<(), SyncError> {
+/// Fewest guesses (as a power of ten) a recovery passphrase must need, as zxcvbn
+/// estimates them. Whoever holds the relay's data, or an unused setup code, can guess
+/// the passphrase offline. Each guess costs an Argon2id run over 256 MiB, so 10^14
+/// guesses is thousands of GPU-years.
+pub const MIN_PASSPHRASE_GUESSES_LOG10: f64 = 14.0;
+
+/// Why `passphrase` is too weak to protect the vault key, or `None` if it will do.
+pub fn passphrase_problem(passphrase: &str) -> Option<String> {
     if passphrase.chars().count() < 12 {
-        return Err(SyncError::Refused(
-            "Use a recovery passphrase of at least 12 characters".to_string(),
-        ));
+        return Some("Use a recovery passphrase of at least 12 characters".to_string());
+    }
+    let estimate = zxcvbn::zxcvbn(passphrase, &["tsundoku", "recovery", "passphrase"]);
+    if estimate.guesses_log10() >= MIN_PASSPHRASE_GUESSES_LOG10 {
+        return None;
+    }
+    let mut problem =
+        "That passphrase would be too easy to guess: add more uncommon words, or use a \
+         generated one."
+            .to_string();
+    if let Some(warning) = estimate.feedback().and_then(|feedback| feedback.warning()) {
+        problem.push_str(&format!(" ({warning})"));
+    }
+    Some(problem)
+}
+
+/// A random recovery passphrase: six groups of four letters and numbers (120 bits),
+/// avoiding look-alike characters, such as `k7mq-xp3d-…`.
+pub fn generate_passphrase() -> Result<Zeroizing<String>, SyncError> {
+    // 32 symbols, so every byte maps to one evenly. No 0, 1, l or o.
+    const ALPHABET: &[u8; 32] = b"23456789abcdefghijkmnpqrstuvwxyz";
+    let mut bytes = Zeroizing::new([0u8; 24]);
+    random_bytes(bytes.as_mut())?;
+    let mut passphrase = Zeroizing::new(String::with_capacity(29));
+    for (i, byte) in bytes.iter().enumerate() {
+        if i > 0 && i % 4 == 0 {
+            passphrase.push('-');
+        }
+        passphrase.push(ALPHABET[usize::from(*byte) % ALPHABET.len()] as char);
+    }
+    Ok(passphrase)
+}
+
+/// Stores the vault key on the relay, wrapped with a passphrase, so the vault can be
+/// recovered if every device is lost. Refuses passphrases that [`passphrase_problem`]
+/// finds too weak.
+pub async fn set_recovery_passphrase(vault: &Vault, passphrase: &str) -> Result<(), SyncError> {
+    if let Some(problem) = passphrase_problem(passphrase) {
+        return Err(SyncError::Refused(problem));
     }
     let bytes = vault.key.to_bytes();
     let passphrase = passphrase.to_string();
@@ -184,4 +237,42 @@ pub fn default_device_name() -> String {
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Tsundoku device".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weak_recovery_passphrases_are_refused() {
+        for weak in [
+            "short",
+            "password1234",
+            "ilovemydogbuster2020",
+            "a long recovery passphrase",
+            "aaaaaaaaaaaaaaaaaaaa",
+            "tsundoku recovery 2026",
+        ] {
+            assert!(
+                passphrase_problem(weak).is_some(),
+                "{weak} should be refused"
+            );
+        }
+        for strong in [
+            "vellum otter quarry nimbus fjord saffron",
+            "Kq7!mZ2#xP9$wL4&",
+        ] {
+            assert_eq!(passphrase_problem(strong), None, "{strong} should do");
+        }
+    }
+
+    #[test]
+    fn generated_passphrases_are_strong_and_different() {
+        let first = generate_passphrase().unwrap();
+        let second = generate_passphrase().unwrap();
+        assert_ne!(*first, *second);
+        assert_eq!(first.len(), 29);
+        assert_eq!(first.matches('-').count(), 5);
+        assert_eq!(passphrase_problem(&first), None);
+    }
 }

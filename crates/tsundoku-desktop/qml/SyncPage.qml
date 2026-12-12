@@ -39,11 +39,9 @@ Kirigami.ScrollablePage {
                      : date.toLocaleString(Qt.locale(), Locale.ShortFormat)
     }
 
-    function copy(text) {
-        clipboard.text = text
-        clipboard.selectAll()
-        clipboard.copy()
-        clipboard.text = ""
+    // Pairing codes hold the vault key: mark them so clipboard history skips them.
+    function copySecret(text) {
+        Backend.copySecret(text)
         applicationWindow().showPassiveNotification("Copied")
     }
 
@@ -61,7 +59,6 @@ Kirigami.ScrollablePage {
         onTriggered: page.reload()
     }
 
-    TextEdit { id: clipboard; visible: false }
 
     Connections {
         target: Backend
@@ -364,7 +361,7 @@ Kirigami.ScrollablePage {
                 Controls.Button {
                     text: "Copy"
                     icon.name: "edit-copy"
-                    onClicked: page.copy(pairingDialog.pairing.code)
+                    onClicked: page.copySecret(pairingDialog.pairing.code)
                 }
             }
         }
@@ -375,7 +372,11 @@ Kirigami.ScrollablePage {
         title: "Recovery Passphrase"
         preferredWidth: Kirigami.Units.gridUnit * 26
         standardButtons: Kirigami.Dialog.Cancel
-        onOpened: { firstPassphrase.text = ""; secondPassphrase.text = "" }
+        onOpened: {
+            firstPassphrase.text = ""
+            secondPassphrase.text = ""
+            generatedPassphrase.text = ""
+        }
 
         customFooterActions: [
             Kirigami.Action {
@@ -395,17 +396,42 @@ Kirigami.ScrollablePage {
                 Layout.fillWidth: true
                 Layout.preferredWidth: Kirigami.Units.gridUnit * 20
                 wrapMode: Text.Wrap
-                text: "If every device is lost, a new setup code from your relay and this passphrase bring the vault back. Use at least 12 characters, ideally several words."
+                text: "If every device is lost, a new setup code from your relay and this passphrase bring the vault back. Anyone holding the relay's data can try to guess it, so use several uncommon words, or generate one and write it down."
             }
             Kirigami.PasswordField {
                 id: firstPassphrase
                 Kirigami.FormData.label: "Passphrase:"
                 Layout.fillWidth: true
+                onTextEdited: generatedPassphrase.text = ""
             }
             Kirigami.PasswordField {
                 id: secondPassphrase
                 Kirigami.FormData.label: "Again:"
                 Layout.fillWidth: true
+                onTextEdited: generatedPassphrase.text = ""
+            }
+            Controls.Button {
+                text: "Generate One"
+                icon.name: "roll"
+                onClicked: {
+                    const response = JSON.parse(Backend.syncGeneratePassphrase())
+                    if (!response.ok) {
+                        applicationWindow().showPassiveNotification(response.error)
+                        return
+                    }
+                    firstPassphrase.text = response.value
+                    secondPassphrase.text = response.value
+                    generatedPassphrase.text = response.value
+                }
+            }
+            Controls.TextField {
+                id: generatedPassphrase
+                Kirigami.FormData.label: "Write this down:"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                // Read-only but selectable, so it can go into a password manager.
+                readOnly: true
+                font.family: "monospace"
             }
         }
     }

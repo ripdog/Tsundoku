@@ -266,6 +266,11 @@ impl AppSync {
         Ok(())
     }
 
+    /// A random recovery passphrase to offer (strong enough to be accepted).
+    pub fn generate_passphrase(&self) -> Result<String> {
+        Ok(setup::generate_passphrase()?.as_str().to_string())
+    }
+
     /// Sets the recovery passphrase.
     pub async fn set_recovery(&self, passphrase: Zeroizing<String>) -> Result<()> {
         let vault = self.vault()?;
