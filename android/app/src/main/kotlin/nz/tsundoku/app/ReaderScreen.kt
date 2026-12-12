@@ -5,6 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,9 +37,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,12 +51,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.FlowPreview
@@ -107,6 +122,31 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
     var menu by remember { mutableStateOf(false) }
     var translationsMenu by remember { mutableStateOf(false) }
     var positioned by remember(key, number) { mutableStateOf(false) }
+    // The top bar slides away while reading down and comes back on any scroll up;
+    // each chapter opens with it showing.
+    val barState = remember(key, number) { TopAppBarState(-Float.MAX_VALUE, 0f, 0f) }
+    val bar = TopAppBarDefaults.enterAlwaysScrollBehavior(
+        state = barState,
+        canScroll = { list.canScrollForward || list.canScrollBackward },
+    )
+    // The status bar goes and comes back with it (a swipe from the top edge shows it
+    // for a moment), and always comes back on leaving the reader.
+    val windowView = LocalView.current
+    val systemBars = remember(windowView) {
+        context.findActivity()?.window?.let { WindowCompat.getInsetsController(it, windowView) }
+    }
+    val barHidden by remember(barState) { derivedStateOf { barState.collapsedFraction >= 1f } }
+    DisposableEffect(systemBars) {
+        systemBars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose { systemBars?.show(WindowInsetsCompat.Type.statusBars()) }
+    }
+    LaunchedEffect(systemBars, barHidden) {
+        if (barHidden) {
+            systemBars?.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            systemBars?.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
 
     // Go back to where the reader was, once per chapter.
     LaunchedEffect(view) {
@@ -144,8 +184,15 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(bar.nestedScrollConnection),
         topBar = {
             TopAppBar(
+                scrollBehavior = bar,
+                // Only the status bar's height on top, not a camera cutout's, so that with
+                // both bars hidden the text reaches the top of the screen.
+                windowInsets = WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 navigationIcon = { BackButton { navigator.back() } },
                 title = {
                     Column {

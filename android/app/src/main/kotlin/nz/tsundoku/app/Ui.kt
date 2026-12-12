@@ -1,5 +1,8 @@
 package nz.tsundoku.app
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -164,4 +167,11 @@ fun siteName(site: String): String = when (site) {
     "pixiv" -> "Pixiv"
     "novelpia" -> "Novelpia"
     else -> site
+}
+
+/** The activity a composable's context belongs to. */
+tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
