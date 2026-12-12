@@ -8,7 +8,7 @@
 
 pub mod agent_translation;
 pub mod config;
-mod cookies;
+pub mod cookies;
 pub mod error;
 pub mod import;
 pub mod job;

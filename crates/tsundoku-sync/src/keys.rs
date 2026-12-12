@@ -5,6 +5,9 @@
 //! OS keyring (Secret Service / KWallet on Linux) when one is available, and
 //! otherwise in `sync-secrets.cbor` in the same directory, readable only by the user.
 //! Set `TSUNDOKU_KEYRING=0` to always use the file.
+//!
+//! A platform can supply a [`SecretWrapper`] instead (the Android Keystore): the
+//! secrets are then sealed by it and kept in `sync-secrets.wrapped`.
 
 use crate::SyncError;
 use crate::crypto::{Fingerprint, Identity, IdentitySecret, VaultKey, cbor, from_cbor};
@@ -15,6 +18,7 @@ use zeroize::Zeroizing;
 
 const MEMBERSHIP_FILE: &str = "sync.json";
 const SECRETS_FILE: &str = "sync-secrets.cbor";
+const WRAPPED_FILE: &str = "sync-secrets.wrapped";
 const KEYRING_SERVICE: &str = "Tsundoku";
 
 /// Where the secrets are kept.
@@ -25,6 +29,17 @@ pub enum SecretsLocation {
     Keyring,
     /// `sync-secrets.cbor`, mode 0600.
     File,
+    /// `sync-secrets.wrapped`, sealed by the platform's [`SecretWrapper`].
+    Wrapped,
+}
+
+/// Seals secrets with a key the platform guards (such as the Android Keystore),
+/// so the file holding them is useless on its own.
+pub trait SecretWrapper: Send + Sync {
+    /// Seals `secret`.
+    fn wrap(&self, secret: Vec<u8>) -> Result<Vec<u8>, String>;
+    /// Opens what [`wrap`](Self::wrap) sealed.
+    fn unwrap(&self, wrapped: Vec<u8>) -> Result<Vec<u8>, String>;
 }
 
 /// The non-secret facts about this device's vault membership.
@@ -66,15 +81,44 @@ impl Drop for Secrets {
 }
 
 /// Reads and writes a device's membership in a config directory.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KeyStore {
     dir: PathBuf,
+    wrapper: Option<std::sync::Arc<dyn SecretWrapper>>,
+}
+
+impl std::fmt::Debug for KeyStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyStore")
+            .field("dir", &self.dir)
+            .field("wrapper", &self.wrapper.is_some())
+            .finish()
+    }
 }
 
 impl KeyStore {
     /// A key store in `dir` (Tsundoku's config directory).
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            wrapper: None,
+        }
+    }
+
+    /// A key store in `dir` whose secrets are sealed by `wrapper` instead of
+    /// going to the OS keyring.
+    pub fn with_wrapper(
+        dir: impl Into<PathBuf>,
+        wrapper: std::sync::Arc<dyn SecretWrapper>,
+    ) -> Self {
+        Self {
+            dir: dir.into(),
+            wrapper: Some(wrapper),
+        }
+    }
+
+    fn wrapped_path(&self) -> PathBuf {
+        self.dir.join(WRAPPED_FILE)
     }
 
     fn membership_path(&self) -> PathBuf {
@@ -119,6 +163,23 @@ impl KeyStore {
                     ))
                 })?)
             }
+            SecretsLocation::Wrapped => {
+                let wrapper = self.wrapper.as_ref().ok_or_else(|| {
+                    SyncError::KeyStore(
+                        "The sync keys are sealed by a platform key store that is not available here"
+                            .to_string(),
+                    )
+                })?;
+                let wrapped = std::fs::read(self.wrapped_path()).map_err(|e| {
+                    SyncError::KeyStore(format!(
+                        "Could not read {}: {e}",
+                        self.wrapped_path().display()
+                    ))
+                })?;
+                Zeroizing::new(wrapper.unwrap(wrapped).map_err(|e| {
+                    SyncError::KeyStore(format!("Could not unseal the sync keys: {e}"))
+                })?)
+            }
         };
         let secrets: Secrets = from_cbor(&bytes)?;
         let key = VaultKey::from_bytes(&secrets.vault_key)?;
@@ -144,6 +205,16 @@ impl KeyStore {
         };
         let bytes = Zeroizing::new(cbor(&secrets)?);
 
+        if let Some(wrapper) = &self.wrapper {
+            let wrapped = wrapper
+                .wrap(bytes.to_vec())
+                .map_err(|e| SyncError::KeyStore(format!("Could not seal the sync keys: {e}")))?;
+            write_private(&self.wrapped_path(), &wrapped)?;
+            vault.membership.secrets = SecretsLocation::Wrapped;
+            let _ = std::fs::remove_file(self.secrets_path());
+            return self.save_membership(&vault.membership);
+        }
+
         let in_keyring = keyring_enabled()
             && keyring_entry(&vault.membership.device)
                 .and_then(|entry| {
@@ -159,8 +230,11 @@ impl KeyStore {
             write_private(&self.secrets_path(), &bytes)?;
             vault.membership.secrets = SecretsLocation::File;
         }
+        self.save_membership(&vault.membership)
+    }
 
-        let json = serde_json::to_string_pretty(&vault.membership)
+    fn save_membership(&self, membership: &Membership) -> Result<(), SyncError> {
+        let json = serde_json::to_string_pretty(membership)
             .map_err(|e| SyncError::KeyStore(e.to_string()))?;
         std::fs::write(self.membership_path(), json)?;
         Ok(())
@@ -174,7 +248,11 @@ impl KeyStore {
         {
             let _ = entry.delete_credential();
         }
-        for path in [self.secrets_path(), self.membership_path()] {
+        for path in [
+            self.secrets_path(),
+            self.wrapped_path(),
+            self.membership_path(),
+        ] {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -218,6 +296,45 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SyncError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stands in for a platform key store: XORs with a fixed byte.
+    struct Xor;
+    impl SecretWrapper for Xor {
+        fn wrap(&self, secret: Vec<u8>) -> Result<Vec<u8>, String> {
+            Ok(secret.into_iter().map(|b| b ^ 0x5a).collect())
+        }
+        fn unwrap(&self, wrapped: Vec<u8>) -> Result<Vec<u8>, String> {
+            self.wrap(wrapped)
+        }
+    }
+
+    #[test]
+    fn a_platform_wrapper_seals_the_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = KeyStore::with_wrapper(dir.path(), std::sync::Arc::new(Xor));
+        let identity = Identity::generate().unwrap();
+        let mut vault = Vault {
+            membership: Membership {
+                relay: "relay:7443".to_string(),
+                relay_fingerprint: Fingerprint([1; 32]),
+                device_name: "phone".to_string(),
+                device: identity.public().fingerprint(),
+                secrets: SecretsLocation::File,
+            },
+            key: VaultKey::generate().unwrap(),
+            identity,
+        };
+        store.save(&mut vault).unwrap();
+        assert_eq!(vault.membership.secrets, SecretsLocation::Wrapped);
+        assert!(!dir.path().join(SECRETS_FILE).exists());
+        let loaded = store.load().unwrap().unwrap();
+        assert_eq!(loaded.key.id(), vault.key.id());
+
+        // Without the platform's key store the sealed file can't be opened.
+        assert!(KeyStore::new(dir.path()).load().is_err());
+        store.forget().unwrap();
+        assert!(!dir.path().join(WRAPPED_FILE).exists());
+    }
 
     #[test]
     fn vaults_round_trip_through_the_file_store() {

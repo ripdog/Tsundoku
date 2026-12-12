@@ -1,7 +1,7 @@
-//! What the QML pages show, built from the library and the job queue.
+//! What the app's pages show, built from the library and the job queue.
 //!
 //! Everything here is plain Rust returning serialisable views, so it can be
-//! tested without Qt. Reading positions are stored in source-paragraph
+//! tested without a UI toolkit. Reading positions are stored in source-paragraph
 //! coordinates; views convert to and from list rows.
 
 use anyhow::{Context, Result, anyhow};

@@ -104,20 +104,36 @@ crates/
 │   │   ├── sync_cli.rs     # `sync` subcommands, automatic sync around jobs
 │   │   └── agent_cli.rs    # `agent` subcommands
 │   └── tests/              # Integration tests that run the binary
+├── tsundoku-app/           # Library: what both apps share (no UI toolkit)
+│   └── src/
+│       ├── lib.rs          # `App`: runtime, library, job queue, settings; `respond()` JSON envelopes
+│       ├── views.rs        # What the screens show, as plain serializable Rust (tested)
+│       └── sync.rs         # Background syncer, the Sync screen's actions, pairing QR codes
+├── tsundoku-ffi/           # UniFFI facade over tsundoku-app for Android (cdylib)
+│   ├── src/lib.rs          # `Tsundoku` object; methods return JSON envelopes
+│   ├── src/android.rs      # JNI: hands rustls-platform-verifier the app Context
+│   ├── src/bin/            # `uniffi-bindgen` (feature `bindgen`)
+│   └── tests/facade.rs     # The facade against an in-process relay
 └── tsundoku-desktop/       # Desktop app (cxx-qt + Kirigami); not a default member
     ├── src/
-    │   ├── main.rs         # Starts Qt and the service
-    │   ├── service.rs      # Runtime, library and job queue the UI works with
-    │   ├── views.rs        # What the pages show, as plain serializable Rust (tested)
-    │   ├── sync.rs         # Background syncer and the Sync page's actions
+    │   ├── main.rs         # Starts Qt and the app
+    │   ├── app.rs          # The process-wide `App`
     │   └── bridge.rs       # `Backend` QML singleton: invokables return JSON
     ├── qml/                # Pages and dialogs
     └── cpp/                # Small C++ helpers (window snapshot)
+android/                    # Android app (Gradle, Kotlin, Compose); builds tsundoku-ffi with cargo-ndk
+└── app/src/main/kotlin/nz/tsundoku/app/
+    ├── Backend.kt          # Starts the core, decodes JSON envelopes, change events
+    ├── Models.kt           # Kotlin mirrors of the views
+    ├── JobService.kt       # Foreground service and notification while jobs run
+    ├── KeystoreWrapper.kt  # Seals sync secrets with an Android Keystore key
+    └── *Screen(s).kt       # Screens
 ```
 
 The desktop crate needs Qt 6 and Kirigami, so `cargo build`/`cargo test` skip it; use
-`-p tsundoku-desktop`. Keep logic in `views.rs` (or core) where it can be tested without
-Qt, and keep the bridge and QML thin.
+`-p tsundoku-desktop`. The Android app builds with `./gradlew assembleDebug` in `android/`
+(needs the Android SDK, an NDK and cargo-ndk). Keep logic in `tsundoku-app` (or core),
+where it is tested without Qt or Android, and keep the bridge, the FFI, QML and Kotlin thin.
 
 Tests must never touch the real keyring: run them with `TSUNDOKU_KEYRING=0`.
 

@@ -143,6 +143,7 @@ async fn status(console: &Console) -> Result<()> {
         SecretsLocation::File => {
             "Keys: in sync-secrets.cbor in the config folder (no keyring found)"
         }
+        SecretsLocation::Wrapped => "Keys: sealed by a platform key store",
     });
     Ok(())
 }
@@ -211,6 +212,7 @@ async fn join(console: &Console, name: Option<String>) -> Result<()> {
         SecretsLocation::File => console.warning(
             "No system keyring found; sync keys saved in sync-secrets.cbor in the config folder (readable only by you)",
         ),
+        SecretsLocation::Wrapped => console.info("Sync keys sealed by the platform key store"),
     }
 
     console.step("Syncing...");

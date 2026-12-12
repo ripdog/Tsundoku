@@ -16,6 +16,8 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Streaming translation with real-time progress display
 - Desktop app (Linux, Qt/Kirigami): library, a reader that flips between the translation
   and the original at the same place, a job queue with in-app name review, and settings
+- Android app (Android 13+, phone and tablet) with the same library, reader, jobs, name
+  review and settings; jobs run in the background with a notification
 - Sync between devices through your own relay, end-to-end encrypted with post-quantum
   cryptography: library, reading places, names and shared settings
 
@@ -49,6 +51,13 @@ cd Tsundoku
 cargo build --release
 cargo install --path crates/tsundoku-cli
 ```
+
+### Android App
+
+There is no prebuilt APK yet; build it as described under [Building](#building) and
+install `android/app/build/outputs/apk/debug/app-debug.apk`. Join it to your other devices
+under Sync (see [Syncing Between Devices](#syncing-between-devices)). Sign in to Pixiv or
+Novelpia under Settings → Site logins.
 
 ## Configuration
 
@@ -228,9 +237,9 @@ tsundoku-relay invite --address relay.example.net:7443
 tsundoku sync join
 ```
 
-Paste the code when asked (in the desktop app: Sync → Code). A setup code works once and
-expires after 24 hours (`--hours` changes that). Then set a recovery passphrase, in case
-every device is lost:
+Paste the code when asked (in the desktop app: Sync → Code; on Android: Sync). A setup
+code works once and expires after 24 hours (`--hours` changes that). Then set a recovery
+passphrase, in case every device is lost:
 
 ```bash
 tsundoku sync recovery
@@ -242,17 +251,20 @@ tsundoku sync recovery
 tsundoku sync add-device
 ```
 
-Enter the code on the new device with `tsundoku sync join`, or under Sync in the app. A
+Enter the code on the new device with `tsundoku sync join`, or under Sync in the app.
+The desktop and Android apps also show it as a QR code, which the Android app scans
+with the button beside the code field. A
 pairing code contains the vault key, so enter it only on your own devices. It works once,
 within 15 minutes.
 
-The desktop app syncs in the background while it runs. The CLI syncs before and after
+The desktop and Android apps sync in the background while they run. The CLI syncs before and after
 each job, and when you run `tsundoku sync`. Other commands: `tsundoku sync status`,
 `devices`, `remove <name or fingerprint>` and `leave`.
 
 Sync keys are kept in the system keyring (Secret Service or KWallet). Without a keyring
 they go in `sync-secrets.cbor` in the config folder, readable only by you. Set
-`TSUNDOKU_KEYRING=0` to always use the file.
+`TSUNDOKU_KEYRING=0` to always use the file. On Android they are sealed with a key in the
+Android Keystore.
 
 If every device is lost, make a new setup code on the relay and join with it: Tsundoku
 asks for the recovery passphrase and restores the vault.
@@ -481,6 +493,20 @@ cargo build -p tsundoku-desktop
 ```
 
 The relay is built with the workspace: `cargo build -p tsundoku-relay`.
+
+The Android app needs the Android SDK (with an NDK), JDK 17 or newer, the Rust Android
+targets and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk
+cd android
+ANDROID_NDK_HOME=$HOME/Android/Sdk/ndk/<version> ./gradlew assembleDebug
+```
+
+Gradle builds the Rust library for each ABI and generates the Kotlin bindings. By default
+it builds arm64-v8a (phones) and x86_64 (emulators); `-PrustAbis=x86_64` builds one, which
+is quicker while developing.
 
 ### Testing
 

@@ -271,8 +271,9 @@ Kirigami.ScrollablePage {
                 Kirigami.FormData.label: "Keys:"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: page.status && page.status.keys_in_keyring
-                      ? "In the system keyring"
+                text: !page.status ? ""
+                      : page.status.keys === "keyring" ? "In the system keyring"
+                      : page.status.keys === "wrapped" ? "Sealed by the system key store"
                       : "In the config folder, readable only by you (no system keyring was found)"
             }
         }
@@ -330,6 +331,19 @@ Kirigami.ScrollablePage {
                 type: Kirigami.MessageType.Warning
                 text: "This code contains your vault key. Enter it only on your own device, and don't send it through chat or email."
             }
+            Image {
+                // The Android app scans it: Sync, then the scan button beside the code field.
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 14
+                Layout.preferredHeight: Layout.preferredWidth
+                fillMode: Image.PreserveAspectFit
+                smooth: false
+                sourceSize.width: Layout.preferredWidth
+                sourceSize.height: Layout.preferredHeight
+                source: pairingDialog.pairing
+                        ? "data:image/svg+xml;base64," + Qt.btoa(pairingDialog.pairing.qr_svg)
+                        : ""
+            }
             Controls.TextArea {
                 Layout.fillWidth: true
                 readOnly: true
@@ -343,7 +357,7 @@ Kirigami.ScrollablePage {
                     wrapMode: Text.Wrap
                     opacity: 0.7
                     text: pairingDialog.pairing
-                          ? "On the new device, paste it under Sync (or run tsundoku sync join). It works once, until "
+                          ? "Scan the QR code with the Android app, or paste the code under Sync on the new device (or run tsundoku sync join). It works once, until "
                             + page.when(pairingDialog.pairing.expires_ms) + "."
                           : ""
                 }

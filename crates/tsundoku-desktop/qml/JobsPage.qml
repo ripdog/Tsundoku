@@ -41,8 +41,9 @@ Kirigami.ScrollablePage {
 
     function summary(job) {
         if (job.state === "done")
-            return job.chapters_translated + " chapters translated, "
-                   + job.chapters_downloaded + " in the library"
+            return job.chapters_translated
+                   + (job.chapters_translated === 1 ? " chapter" : " chapters")
+                   + " translated, " + job.chapters_downloaded + " in the library"
         if (job.state === "failed")
             return job.error || "Failed"
         return job.status.activity || ""

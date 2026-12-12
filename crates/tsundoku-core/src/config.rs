@@ -271,9 +271,30 @@ impl Default for PathsConfig {
     }
 }
 
+/// Where Tsundoku keeps its files on a platform without the usual user
+/// directories (Android): set once at startup with [`Config::use_dirs`].
+#[derive(Debug, Clone)]
+pub struct AppDirs {
+    /// Holds `config.toml`, names, cookies and sync membership.
+    pub config: PathBuf,
+    /// Holds the library database.
+    pub data: PathBuf,
+}
+
+static APP_DIRS: std::sync::OnceLock<AppDirs> = std::sync::OnceLock::new();
+
 impl Config {
+    /// Uses `dirs` instead of the platform's user directories, for the rest of
+    /// the process. Only the first call has any effect; returns whether it was this one.
+    pub fn use_dirs(dirs: AppDirs) -> bool {
+        APP_DIRS.set(dirs).is_ok()
+    }
+
     /// Returns the platform-specific config directory path.
     pub fn config_dir() -> Result<PathBuf, ConfigError> {
+        if let Some(dirs) = APP_DIRS.get() {
+            return Ok(dirs.config.clone());
+        }
         dirs::config_dir()
             .map(|p| p.join(APP_NAME))
             .ok_or(ConfigError::NoConfigDir)
@@ -392,8 +413,11 @@ impl Config {
     pub fn library_path(&self) -> Result<PathBuf, ConfigError> {
         match &self.paths.library_path {
             Some(path) => Ok(path.clone()),
-            None => dirs::data_dir()
-                .map(|dir| dir.join(APP_NAME).join("library.sqlite3"))
+            None => APP_DIRS
+                .get()
+                .map(|dirs| dirs.data.clone())
+                .or_else(|| dirs::data_dir().map(|dir| dir.join(APP_NAME)))
+                .map(|dir| dir.join("library.sqlite3"))
                 .ok_or(ConfigError::NoConfigDir),
         }
     }

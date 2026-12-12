@@ -52,6 +52,52 @@ pub fn load_netscape_cookie_jar(
     Ok((jar, cookie_path))
 }
 
+/// Turns a `Cookie:` header value (`a=1; b=2`, as a browser's cookie store gives
+/// it for a site) into a Netscape cookie file for `domain` and its subdomains.
+/// The header carries no expiry, so the cookies are written as session cookies.
+pub fn netscape_from_cookie_header(domain: &str, header: &str) -> String {
+    let domain = format!(".{}", domain.trim_start_matches('.'));
+    let mut text = String::from("# Netscape HTTP Cookie File\n# Saved by Tsundoku from a login\n");
+    for pair in header.split(';') {
+        let Some((name, value)) = pair.trim().split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() || name.contains(['\t', '\n']) || value.contains(['\t', '\n']) {
+            continue;
+        }
+        text.push_str(&format!(
+            "{domain}\tTRUE\t/\tTRUE\t0\t{name}\t{}\n",
+            value.trim()
+        ));
+    }
+    text
+}
+
+/// Saves cookies captured from a login as `<site>-cookies.txt` in `config_dir`, where
+/// the scrapers (and sync) find them. Returns the file written.
+pub fn save_login_cookies(
+    config_dir: &Path,
+    site: &str,
+    domain: &str,
+    header: &str,
+) -> Result<PathBuf, CookieError> {
+    std::fs::create_dir_all(config_dir)?;
+    let path = config_dir.join(format!("{site}-cookies.txt"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    std::io::Write::write_all(
+        &mut options.open(&path)?,
+        netscape_from_cookie_header(domain, header).as_bytes(),
+    )?;
+    Ok(path)
+}
+
 fn find_cookie_file(root: &Path, name_tokens: &[&str]) -> Result<Option<PathBuf>, std::io::Error> {
     let mut best: Option<(PathBuf, std::time::SystemTime)> = None;
     find_cookie_file_recursive(root, name_tokens, &mut best)?;
@@ -203,6 +249,31 @@ fn add_cookies_to_jar(jar: &Jar, cookies: &[NetscapeCookie]) -> Result<(), Cooki
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn login_cookies_are_saved_where_the_scrapers_look() {
+        let dir = TempDir::new().unwrap();
+        let path = save_login_cookies(
+            dir.path(),
+            "pixiv",
+            "pixiv.net",
+            "PHPSESSID=123_abc; device_token=xyz; broken; =nameless",
+        )
+        .unwrap();
+        let cookies = parse_netscape_cookie_file(&path).unwrap();
+        let names: Vec<_> = cookies
+            .iter()
+            .map(|c| (c.name.as_str(), c.value.as_str()))
+            .collect();
+        assert_eq!(names, [("PHPSESSID", "123_abc"), ("device_token", "xyz")]);
+        assert!(
+            cookies
+                .iter()
+                .all(|c| c.domain == ".pixiv.net" && c.include_subdomains)
+        );
+        let (_, found) = load_netscape_cookie_jar(dir.path(), &["pixiv"]).unwrap();
+        assert_eq!(found, Some(path));
+    }
 
     #[test]
     fn test_parse_netscape_cookie_file() {

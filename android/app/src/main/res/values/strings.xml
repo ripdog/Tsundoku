@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tsundoku</string>
+    <string name="jobs_channel">Jobs</string>
+    <string name="jobs_channel_description">Progress of downloads and translations</string>
+</resources>

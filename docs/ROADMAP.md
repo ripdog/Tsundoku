@@ -1,6 +1,6 @@
 # Tsundoku Roadmap: Synced Desktop + Android Reader/Translator
 
-Status: Phases 0–4 done; Phase 5 next. Last revised 2026-12-12.
+Status: Phases 0–5 done; Phase 6 next. Last revised 2026-12-12.
 
 ## Goals
 
@@ -231,7 +231,7 @@ Known limitations, accepted for v1:
 - Tests: in-process relay tests cover pairing, settings adoption, two-way changes, recovery,
   impostor relays, device removal, background delivery, and a scan of the relay database for
   plaintext. Checked by hand with two CLI profiles and a relay, and the desktop Sync page.
-- Left for later: QR codes (Phase 5); vault key rotation after removing a device; Docker image.
+- Left for later: QR codes (done in Phase 5); vault key rotation after removing a device; Docker image.
 
 ### Phase 4 decisions that changed the plan
 - TLS key exchange is ML-KEM-1024 only, not X25519MLKEM768.
@@ -240,12 +240,54 @@ Known limitations, accepted for v1:
 - The relay stores blobs in SQLite rather than a blob directory (single user; easy backup).
 - The relay terminates TLS itself; no reverse proxy is needed or expected.
 
-### Phase 5: Android
+### Phase 5: Android (done)
 - UniFFI facade; Compose UI with the same screens as desktop, adaptive for phone/tablet.
 - Jobs run in a foreground service with notifications.
 - WebView login to capture Pixiv/Novelpia cookies (replacing cookie files on disk).
 - QR scan pairing; keystore-backed secret storage.
 - All networking via rustls (no OpenSSL on Android).
+- As built: `crates/tsundoku-app` holds everything the frontends share (`App`: library,
+  queue, sync, settings, and the views as serializable Rust), so the desktop bridge and
+  `crates/tsundoku-ffi` are both thin. The FFI crate is a default member; its
+  `uniffi-bindgen` binary (feature `bindgen`) generates the Kotlin bindings.
+- `android/` is a Gradle project (AGP 9, built-in Kotlin, Compose, Material 3). Gradle runs
+  cargo-ndk for each ABI (`-PrustAbis=…`, default arm64-v8a and x86_64) with the `android`
+  cargo profile, and generates the bindings from the host build, so `./gradlew
+  assembleDebug` builds everything. minSdk 33 (Android 13), targetSdk 36, compileSdk 37.2.
+- Screens: library, novel, reader (flip, inline originals, other translations, per-device
+  font settings), names, jobs with name review, settings, site logins, sync. A navigation
+  bar on phones and a rail on tablets (`NavigationSuiteScaffold`).
+- `Config::use_dirs` points the core at the app's private folders. The library lives in
+  `filesDir/data`; the text-file mirror is off by default.
+- Sync secrets are sealed with an AES-256-GCM key in the Android Keystore
+  (`KeyStore::with_wrapper`, `sync-secrets.wrapped`). Backups are off, so a restored phone
+  joins again rather than reusing another device's identity.
+- Jobs run in a `specialUse` foreground service (no daily limit, unlike `dataSync`), with a
+  progress notification; it stops when no job is active.
+- Logins: a WebView signs in, and its cookies are saved as `<site>-cookies.txt`, where the
+  scrapers and sync already look.
+- Pairing: the desktop shows the pairing code as a QR code (rendered in Rust as SVG); the
+  Android app scans it with zxing-android-embedded, and shows its own QR under Add Device.
+- HTTPS certificates are checked by Android itself through rustls-platform-verifier. Its
+  Kotlin half comes from the crate's bundled Maven folder (found with `cargo metadata`), and
+  `Tls.init` hands it the app's `Context` over JNI at start-up. The app carries upstream's
+  network security config, which allows plain HTTP to CA revocation-list hosts only:
+  without it Android blocks the CRL downloads and every HTTPS request fails as "Revoked".
+- Tested on a throwaway emulator: joined a scratch relay with a pairing code, the library
+  and shared settings arrived, the reader resumed and flipped, the new reading position
+  reached the CLI profile, and a job downloaded a chapter from Syosetu and translated it
+  against a mock LLM; tablet layout checked by resizing the display.
+- Left for later: release signing and a release build in CI (Phase 6); paged reader mode;
+  editing prompts in the app.
+
+### Phase 5 decisions that changed the plan
+- A shared `tsundoku-app` crate rather than a facade written only for UniFFI: the desktop
+  moved onto it, so both apps run the same code paths.
+- The FFI passes views as JSON strings (the same envelopes the desktop bridge uses) rather
+  than UniFFI records, keeping one serialization of each view; Kotlin mirrors them with
+  kotlinx.serialization.
+- Android 13 minimum instead of an older floor: notification permission, modern foreground
+  service rules and the Keystore features all exist, and few devices are older.
 
 ### Phase 6: Packaging
 - Desktop: AUR, Flatpak. Server: Docker image. Android: APK (possibly F-Droid).

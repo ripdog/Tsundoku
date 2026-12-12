@@ -1,10 +1,11 @@
-//! Sync in the desktop app: the background syncer, and setting it up.
+//! Sync in the apps: the background syncer, and setting it up.
 
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 use std::sync::{Arc, Mutex, PoisonError};
-use tsundoku_core::sync::{self as core_sync, ConfigSettings};
+use tsundoku_core::sync::ConfigSettings;
 use tsundoku_store::SharedLibrary;
+use tsundoku_sync::KeyStore;
 use tsundoku_sync::engine::SyncListener;
 use tsundoku_sync::keys::SecretsLocation;
 use tsundoku_sync::{
@@ -13,8 +14,9 @@ use tsundoku_sync::{
 use zeroize::Zeroizing;
 
 /// Sync state shared by the app.
-pub struct DesktopSync {
+pub struct AppSync {
     library: SharedLibrary,
+    keys: KeyStore,
     listener: SyncListener,
     inner: Mutex<Inner>,
     joining: tokio::sync::Mutex<Option<Joining>>,
@@ -35,7 +37,8 @@ pub struct StatusView {
     relay_fingerprint: Option<String>,
     device_name: Option<String>,
     device: Option<String>,
-    keys_in_keyring: bool,
+    /// `keyring`, `file` or `wrapped` (a platform key store).
+    keys: Option<&'static str>,
     /// `connecting`, `syncing`, `idle`, `offline` or `off`.
     state: &'static str,
     last_sync_ms: Option<u64>,
@@ -55,7 +58,22 @@ pub struct JoinView {
 #[derive(Debug, Serialize)]
 pub struct PairingView {
     code: String,
+    /// The code as a QR code (SVG), for a phone to scan.
+    qr_svg: String,
     expires_ms: u64,
+}
+
+/// `text` as a QR code: black on white whatever the theme, with the quiet zone scanners need.
+pub fn qr_svg(text: &str) -> Result<String> {
+    use qrcode::render::svg;
+    let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M)
+        .map_err(|error| anyhow!("Could not make a QR code: {error}"))?;
+    Ok(code
+        .render()
+        .min_dimensions(320, 320)
+        .dark_color(svg::Color("#000000"))
+        .light_color(svg::Color("#ffffff"))
+        .build())
 }
 
 /// A device in the vault.
@@ -82,17 +100,18 @@ fn settings_bridge() -> Option<Arc<dyn SettingsBridge>> {
         .map(|settings| Arc::new(settings) as Arc<dyn SettingsBridge>)
 }
 
-impl DesktopSync {
-    /// Loads this device's vault (blocking: the keyring may ask to be unlocked) and,
-    /// if sync is set up, starts syncing. Call inside the app's tokio runtime.
-    pub fn start(library: SharedLibrary, listener: SyncListener) -> Self {
+impl AppSync {
+    /// Loads this device's vault from `keys` (blocking: the keyring may ask to be
+    /// unlocked) and, if sync is set up, starts syncing. Call inside a tokio runtime.
+    pub fn start(library: SharedLibrary, keys: KeyStore, listener: SyncListener) -> Self {
         let sync = Self {
             library,
+            keys,
             listener,
             inner: Mutex::default(),
             joining: tokio::sync::Mutex::new(None),
         };
-        match core_sync::load_vault() {
+        match sync.keys.load() {
             Ok(Some(vault)) => sync.run(vault),
             Ok(None) => {}
             Err(error) => sync.lock().load_error = Some(error.to_string()),
@@ -136,7 +155,11 @@ impl DesktopSync {
             relay_fingerprint: membership.map(|m| m.relay_fingerprint.to_string()),
             device_name: membership.map(|m| m.device_name.clone()),
             device: membership.map(|m| m.device.short()),
-            keys_in_keyring: membership.is_some_and(|m| m.secrets == SecretsLocation::Keyring),
+            keys: membership.map(|m| match m.secrets {
+                SecretsLocation::Keyring => "keyring",
+                SecretsLocation::File => "file",
+                SecretsLocation::Wrapped => "wrapped",
+            }),
             state: match status.as_ref().map(|status| &status.state) {
                 None => "off",
                 Some(SyncState::Connecting) => "connecting",
@@ -192,7 +215,7 @@ impl DesktopSync {
         *slot = None;
         drop(slot);
 
-        let store = core_sync::key_store()?;
+        let store = self.keys.clone();
         let vault =
             tokio::task::spawn_blocking(move || store.save(&mut vault).map(|()| vault)).await??;
         self.run(vault);
@@ -206,8 +229,10 @@ impl DesktopSync {
     pub async fn pairing_code(&self) -> Result<PairingView> {
         let vault = self.vault()?;
         let (code, expires_ms) = setup::pairing_code(&vault).await?;
+        let code = code.encode()?.to_string();
         Ok(PairingView {
-            code: code.encode()?.to_string(),
+            qr_svg: qr_svg(&code)?,
+            code,
             expires_ms,
         })
     }
@@ -250,10 +275,29 @@ impl DesktopSync {
 
     /// Stops syncing and forgets this device's sync keys. Blocks (keyring access).
     pub fn leave(&self) -> Result<()> {
-        core_sync::key_store()?.forget()?;
+        self.keys.forget()?;
         let mut inner = self.lock();
         inner.syncer = None;
         inner.vault = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_codes_fit_in_a_qr_code() {
+        // Pairing codes run to about 200 characters.
+        let code = format!("tsundoku1-{}", "a".repeat(400));
+        let svg = qr_svg(&code).unwrap();
+        assert!(svg.contains("<svg"), "{svg}");
+        assert!(svg.contains("#000000") && svg.contains("#ffffff"));
+    }
+
+    #[test]
+    fn text_too_long_for_a_qr_code_is_an_error() {
+        assert!(qr_svg(&"x".repeat(5000)).is_err());
     }
 }

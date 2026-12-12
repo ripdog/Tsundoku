@@ -1,9 +1,7 @@
 //! Tsundoku desktop app: library, reader and job manager.
 
+mod app;
 mod bridge;
-mod service;
-mod sync;
-mod views;
 
 use cxx_qt_lib::{QQmlApplicationEngine, QString, QUrl};
 use cxx_qt_lib_extras::QApplication;
@@ -20,7 +18,7 @@ fn main() {
     }
 
     // A failure here is shown by the UI rather than ending the app.
-    service::start(
+    app::start(
         Reporter::new(bridge::notify_queue),
         std::sync::Arc::new(bridge::notify_sync),
     );

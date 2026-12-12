@@ -224,7 +224,7 @@ pub mod qobject {
     }
 }
 
-use crate::{service, views};
+use crate::app;
 use anyhow::{Context, Result, anyhow};
 use core::pin::Pin;
 use cxx_qt::{CxxQtThread, Threading};
@@ -232,10 +232,9 @@ use cxx_qt_lib::QString;
 use serde::Serialize;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tsundoku_app::{App, views};
 use tsundoku_core::config::Config;
-use tsundoku_core::import::{self, ImportEvent};
-use tsundoku_core::queue::{QueueEvent, QueueId};
-use tsundoku_store::TranslationId;
+use tsundoku_core::queue::QueueEvent;
 
 /// The backend's Qt thread, once QML has created it.
 static QT_THREAD: OnceLock<CxxQtThread<qobject::Backend>> = OnceLock::new();
@@ -295,7 +294,7 @@ impl Default for BackendRust {
         let env = |name| QString::from(std::env::var(name).unwrap_or_default());
         Self {
             version: QString::from(env!("CARGO_PKG_VERSION")),
-            startup_error: QString::from(service::get().err().unwrap_or_default()),
+            startup_error: QString::from(app::get().err().unwrap_or_default()),
             snapshot_path: env("TSUNDOKU_SNAPSHOT"),
             snapshot_page: env("TSUNDOKU_SNAPSHOT_PAGE"),
         }
@@ -310,23 +309,19 @@ impl cxx_qt::Initialize for qobject::Backend {
 
 /// Wraps a result as the JSON response QML expects.
 fn respond<T: Serialize>(result: Result<T>) -> QString {
-    let value = match result.and_then(|value| Ok(serde_json::to_value(value)?)) {
-        Ok(value) => serde_json::json!({ "ok": true, "value": value }),
-        Err(error) => serde_json::json!({ "ok": false, "error": format!("{error:#}") }),
-    };
-    QString::from(value.to_string())
+    QString::from(tsundoku_app::respond(result))
 }
 
-fn running() -> Result<&'static service::Service> {
-    service::get().map_err(|error| anyhow!(error))
-}
-
-fn key(key: &QString) -> Result<tsundoku_store::NovelKey> {
-    views::parse_key(&key.to_string())
+fn running() -> Result<&'static App> {
+    app::get().map_err(|error| anyhow!(error))
 }
 
 fn chapter(number: i32) -> Result<u32> {
     u32::try_from(number).map_err(|_| anyhow!("Not a chapter number: {number}"))
+}
+
+fn job_id(id: i32) -> u64 {
+    id.max(0) as u64
 }
 
 fn optional(text: &QString) -> Option<String> {
@@ -335,14 +330,11 @@ fn optional(text: &QString) -> Option<String> {
 
 impl qobject::Backend {
     fn novels(&self) -> QString {
-        respond(running().and_then(|service| service.library(|library| views::novels(library))))
+        respond(running().and_then(App::novels))
     }
 
     fn novel(&self, novel: &QString) -> QString {
-        respond((|| {
-            let novel = key(novel)?;
-            running()?.library(|library| views::novel(library, &novel))
-        })())
+        respond(running().and_then(|app| app.novel(&novel.to_string())))
     }
 
     fn reader(
@@ -353,11 +345,13 @@ impl qobject::Backend {
         original: bool,
     ) -> QString {
         respond((|| {
-            let (novel, number) = (key(novel)?, chapter(number)?);
             let translation = optional(translation);
-            running()?.library(|library| {
-                views::reader(library, &novel, number, translation.as_deref(), original)
-            })
+            running()?.reader(
+                &novel.to_string(),
+                chapter(number)?,
+                translation.as_deref(),
+                original,
+            )
         })())
     }
 
@@ -371,19 +365,15 @@ impl qobject::Backend {
         fraction: f64,
     ) -> QString {
         respond((|| {
-            let (novel, number) = (key(novel)?, chapter(number)?);
             let translation = optional(translation);
-            running()?.library(|library| {
-                views::flip(
-                    library,
-                    &novel,
-                    number,
-                    translation.as_deref(),
-                    from_original,
-                    row.max(0) as u32,
-                    fraction as f32,
-                )
-            })
+            running()?.flip(
+                &novel.to_string(),
+                chapter(number)?,
+                translation.as_deref(),
+                from_original,
+                row.max(0) as u32,
+                fraction as f32,
+            )
         })())
     }
 
@@ -397,19 +387,15 @@ impl qobject::Backend {
         fraction: f64,
     ) -> QString {
         respond((|| {
-            let (novel, number) = (key(novel)?, chapter(number)?);
             let translation = optional(translation);
-            running()?.library(|library| {
-                views::save_position(
-                    library,
-                    &novel,
-                    number,
-                    translation.as_deref(),
-                    original,
-                    row.max(0) as u32,
-                    fraction as f32,
-                )
-            })
+            running()?.save_position(
+                &novel.to_string(),
+                chapter(number)?,
+                translation.as_deref(),
+                original,
+                row.max(0) as u32,
+                fraction as f32,
+            )
         })())
     }
 
@@ -420,11 +406,11 @@ impl qobject::Backend {
         translation: &QString,
     ) -> QString {
         let result = (|| {
-            let (novel, number) = (key(novel)?, chapter(number)?);
-            let translation = TranslationId::from_text(&translation.to_string());
-            running()?
-                .library(|library| library.prefer_translation(&novel, number, &translation))?;
-            Ok(())
+            running()?.prefer_translation(
+                &novel.to_string(),
+                chapter(number)?,
+                &translation.to_string(),
+            )
         })();
         let changed = result.is_ok();
         let response = respond(result);
@@ -435,10 +421,7 @@ impl qobject::Backend {
     }
 
     fn names(&self, novel: &QString) -> QString {
-        respond((|| {
-            let novel = key(novel)?;
-            running()?.library(|library| views::names(library, &novel))
-        })())
+        respond(running().and_then(|app| app.names(&novel.to_string())))
     }
 
     fn set_name(
@@ -448,16 +431,15 @@ impl qobject::Backend {
         english: &QString,
         part: &QString,
     ) -> QString {
-        let result = (|| {
-            let novel = key(novel)?;
-            let original = original.to_string();
-            let english = optional(english).map(|english| english.trim().to_string());
-            let part = part.to_string();
-            running()?.library(|library| {
-                library.set_name(&novel, original.trim(), english.as_deref(), &part)
-            })?;
-            Ok(())
-        })();
+        let english = optional(english);
+        let result = running().and_then(|app| {
+            app.set_name(
+                &novel.to_string(),
+                &original.to_string(),
+                english.as_deref(),
+                &part.to_string(),
+            )
+        });
         let changed = result.is_ok();
         let response = respond(result);
         if changed {
@@ -467,90 +449,47 @@ impl qobject::Backend {
     }
 
     fn jobs(&self) -> QString {
-        respond(running().map(|service| views::queue(service.queue().entries())))
+        respond(running().map(App::jobs))
     }
 
     fn enqueue(&self, request: &QString) -> QString {
         respond((|| {
             let request: views::JobRequest = serde_json::from_str(&request.to_string())?;
-            let id = running()?.queue().enqueue(request.spec()?);
-            Ok(id.0)
+            running()?.enqueue(&request)
         })())
     }
 
     fn job_action(&self, action: &QString, id: i32) -> QString {
         respond((|| {
-            let queue = running()?.queue();
-            let id = QueueId(id.max(0) as u64);
-            match action.to_string().as_str() {
-                "pause" => queue.pause(id),
-                "resume" => queue.resume(id),
-                "cancel" => queue.cancel(id),
-                "retry" => queue.retry(id),
-                "remove" => queue.remove(id),
-                "clear_finished" => queue.clear_finished(),
-                other => return Err(anyhow!("Unknown job action: {other}")),
-            }
-            Ok(())
+            running()?.job_action(action.to_string().parse()?, job_id(id))
         })())
     }
 
     fn review_names(&self, id: i32) -> QString {
-        respond((|| {
-            let path = review_file(id)?;
-            views::read_review(&path)
-        })())
+        respond(running().and_then(|app| app.review_names(job_id(id))))
     }
 
     fn submit_review(&self, id: i32, rows: &QString) -> QString {
         respond((|| {
-            let path = review_file(id)?;
             let rows: Vec<views::ReviewRow> = serde_json::from_str(&rows.to_string())?;
-            views::write_review(&path, &rows)?;
-            running()?
-                .queue()
-                .complete_review(QueueId(id.max(0) as u64));
-            Ok(())
+            running()?.submit_review(job_id(id), &rows)
         })())
     }
 
     fn settings(&self) -> QString {
-        respond((|| {
-            let config = Config::load()?;
-            Ok(serde_json::json!({
-                "config": config,
-                "config_path": Config::config_path()?,
-                "library_path": config.library_path()?,
-            }))
-        })())
+        respond(running().and_then(App::settings))
     }
 
     fn save_settings(&self, settings: &QString) -> QString {
         respond((|| {
             let config: Config = serde_json::from_str(&settings.to_string())
                 .context("The settings are not valid")?;
-            let before = Config::load().ok();
-            config.save()?;
-            let mut notes = Vec::new();
-            if let Err(error) = config.validate_with_options(true) {
-                notes.push(format!("{error:#}"));
-            }
-            let library_moved = before
-                .and_then(|before| before.library_path().ok())
-                .zip(config.library_path().ok())
-                .is_some_and(|(old, new)| old != new);
-            if library_moved {
-                notes.push("Restart Tsundoku to use the new library location.".to_string());
-            }
-            if let Ok(service) = running() {
-                service.sync().sync_now();
-            }
-            Ok(notes)
+            running()?.save_settings(&config)
         })())
     }
 
     fn import_library(&self, folder: &QString) {
-        let folder = optional(folder);
+        let folder = optional(folder).map(std::path::PathBuf::from);
         let thread = self.qt_thread();
         let finish = move |result: QString| {
             let _ = thread.queue(move |mut backend| {
@@ -558,52 +497,14 @@ impl qobject::Backend {
                 backend.library_changed();
             });
         };
-        let setup = (|| {
-            let service = running()?;
-            let config = Config::load()?;
-            let folder = folder
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| config.output_dir());
-            Ok((service, folder, config.names_dir()?))
-        })();
-        let (service, folder, names_dir) = match setup {
-            Ok(setup) => setup,
-            Err(error) => return finish(respond::<()>(Err(error))),
-        };
-        let library = service.shared_library();
-        service.spawn(async move {
-            let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let reporter = {
-                let lines = std::sync::Arc::clone(&lines);
-                tsundoku_core::progress::Reporter::new(move |event: ImportEvent| {
-                    if let ImportEvent::Skipped { folder, reason } = event {
-                        lines
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push(format!("{folder}: {reason:?}"));
-                    }
-                })
-            };
-            let result = import::import_folders(&library, folder, names_dir, Some(reporter))
-                .await
-                .map(|report| {
-                    serde_json::json!({
-                        "imported": report.imported.iter().map(|novel| serde_json::json!({
-                            "folder": novel.folder,
-                            "chapters": novel.chapters,
-                            "translations": novel.translations,
-                            "names": novel.names,
-                        })).collect::<Vec<_>>(),
-                        "skipped": report.skipped.len(),
-                    })
-                })
-                .map_err(anyhow::Error::from);
-            finish(respond(result));
-        });
+        match running().and_then(|app| Ok((app, app.import(folder)?))) {
+            Ok((app, import)) => app.spawn(async move { finish(respond(import.await)) }),
+            Err(error) => finish(respond::<()>(Err(error))),
+        }
     }
 
     /// Runs `work` on the app's runtime and reports it as `syncTaskFinished(task, …)`.
-    fn sync_task<T, F>(&self, task: &'static str, work: impl FnOnce(&'static service::Service) -> F)
+    fn sync_task<T, F>(&self, task: &'static str, work: impl FnOnce(&'static App) -> F)
     where
         F: std::future::Future<Output = Result<T>> + Send + 'static,
         T: Serialize + Send + 'static,
@@ -614,18 +515,18 @@ impl qobject::Backend {
                 backend.sync_task_finished(QString::from(task), result);
             });
         };
-        let service = match running() {
-            Ok(service) => service,
+        let app = match running() {
+            Ok(app) => app,
             Err(error) => return finish(respond::<()>(Err(error))),
         };
-        let future = work(service);
-        service.spawn(async move {
+        let future = work(app);
+        app.spawn(async move {
             finish(respond(future.await));
         });
     }
 
     fn sync_status(&self) -> QString {
-        respond(running().map(|service| service.sync().status()))
+        respond(running().map(|app| app.sync().status()))
     }
 
     fn default_device_name(&self) -> QString {
@@ -633,48 +534,44 @@ impl qobject::Backend {
     }
 
     fn sync_now(&self) {
-        if let Ok(service) = running() {
-            service.sync().sync_now();
+        if let Ok(app) = running() {
+            app.sync().sync_now();
         }
     }
 
     fn sync_join(&self, code: &QString, name: &QString) {
         let code = zeroize::Zeroizing::new(code.to_string());
         let name = name.to_string();
-        self.sync_task("join", move |service| service.sync().join(code, name));
+        self.sync_task("join", move |app| app.sync().join(code, name));
     }
 
     fn sync_recover(&self, passphrase: &QString) {
         let passphrase = zeroize::Zeroizing::new(passphrase.to_string());
-        self.sync_task("join", move |service| {
-            service.sync().finish_join(Some(passphrase))
-        });
+        self.sync_task("join", move |app| app.sync().finish_join(Some(passphrase)));
     }
 
     fn sync_pairing_code(&self) {
-        self.sync_task("pairing", |service| service.sync().pairing_code());
+        self.sync_task("pairing", |app| app.sync().pairing_code());
     }
 
     fn sync_devices(&self) {
-        self.sync_task("devices", |service| service.sync().devices());
+        self.sync_task("devices", |app| app.sync().devices());
     }
 
     fn sync_remove_device(&self, fingerprint: &QString) {
         let fingerprint = fingerprint.to_string();
-        self.sync_task("remove", move |service| async move {
-            service.sync().remove(&fingerprint).await
+        self.sync_task("remove", move |app| async move {
+            app.sync().remove(&fingerprint).await
         });
     }
 
     fn sync_set_recovery(&self, passphrase: &QString) {
         let passphrase = zeroize::Zeroizing::new(passphrase.to_string());
-        self.sync_task("recovery", move |service| {
-            service.sync().set_recovery(passphrase)
-        });
+        self.sync_task("recovery", move |app| app.sync().set_recovery(passphrase));
     }
 
     fn sync_leave(self: Pin<&mut Self>) -> QString {
-        let result = running().and_then(|service| service.sync().leave());
+        let result = running().and_then(|app| app.sync().leave());
         let response = respond(result);
         self.sync_changed();
         response
@@ -685,15 +582,4 @@ impl qobject::Backend {
     unsafe fn snapshot(&self, window: *mut qobject::QObject) -> bool {
         unsafe { qobject::saveWindowSnapshot(window, &self.snapshot_path) }
     }
-}
-
-/// The review file of a job waiting for a name review.
-fn review_file(id: i32) -> Result<std::path::PathBuf> {
-    running()?
-        .queue()
-        .entries()
-        .into_iter()
-        .find(|entry| entry.id == QueueId(id.max(0) as u64))
-        .and_then(|entry| entry.status.review_file)
-        .ok_or_else(|| anyhow!("That job is not waiting for a name review"))
 }

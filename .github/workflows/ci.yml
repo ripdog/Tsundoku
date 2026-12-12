@@ -30,3 +30,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p tsundoku-desktop
       - run: cargo build -p tsundoku-desktop
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 30.0.14904198
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install the NDK and cargo-ndk
+        run: |
+          sdkmanager --install "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+      # One ABI keeps CI quick; arm64 builds the same way.
+      - run: ./gradlew assembleDebug -PrustAbis=x86_64
+        working-directory: android

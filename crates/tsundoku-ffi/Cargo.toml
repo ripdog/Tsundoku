@@ -1,0 +1,38 @@
+[package]
+name = "tsundoku-ffi"
+description = "UniFFI facade over tsundoku-app for the Android app"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "tsundoku_ffi"
+
+[[bin]]
+# Generates the Kotlin bindings: `cargo run -p tsundoku-ffi --bin uniffi-bindgen -- generate ...`
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+tsundoku-app.workspace = true
+tsundoku-core.workspace = true
+tsundoku-sync.workspace = true
+
+anyhow.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uniffi.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+rustls-platform-verifier.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+tsundoku-relay = { path = "../tsundoku-relay" }

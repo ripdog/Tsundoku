@@ -9,6 +9,7 @@ name = "tsundoku-desktop"
 path = "src/main.rs"
 
 [dependencies]
+tsundoku-app.workspace = true
 tsundoku-core.workspace = true
 tsundoku-store.workspace = true
 tsundoku-sync.workspace = true
@@ -20,11 +21,8 @@ cxx-qt-lib.workspace = true
 cxx-qt-lib-extras.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
 zeroize.workspace = true
 
 [build-dependencies]
 cxx-qt-build.workspace = true
 
-[dev-dependencies]
-tempfile.workspace = true
