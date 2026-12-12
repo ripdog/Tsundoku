@@ -444,9 +444,13 @@ mod tests {
 
     #[test]
     fn test_extract_text_without_ruby_removes_fallback_brackets() {
-        let fragment =
-            Html::parse_fragment("<p>これまでの<ruby>誼<rp>《</rp><rt>よしみ</rt><rp>》</rp></ruby>だ。</p>");
-        let paragraph = fragment.select(&Selector::parse("p").unwrap()).next().unwrap();
+        let fragment = Html::parse_fragment(
+            "<p>これまでの<ruby>誼<rp>《</rp><rt>よしみ</rt><rp>》</rp></ruby>だ。</p>",
+        );
+        let paragraph = fragment
+            .select(&Selector::parse("p").unwrap())
+            .next()
+            .unwrap();
 
         assert_eq!(extract_text_without_ruby(paragraph), "これまでの誼だ。");
     }

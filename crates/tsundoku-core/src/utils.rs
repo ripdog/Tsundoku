@@ -21,13 +21,14 @@ pub fn split_text_into_line_chunks(text: &str, chunk_size: usize) -> Vec<String>
     let mut current_size: usize = 0;
 
     for line in lines {
-        let line_size = line.len() + if current_chunk.is_empty() { 0 } else { 1 };
+        let line_chars = line.chars().count();
+        let line_size = line_chars + if current_chunk.is_empty() { 0 } else { 1 };
 
         if current_size + line_size > chunk_size && !current_chunk.is_empty() {
             // Push current chunk and start new one
             chunks.push(current_chunk.join("\n"));
             current_chunk = vec![line];
-            current_size = line.len();
+            current_size = line_chars;
         } else {
             current_chunk.push(line);
             current_size += line_size;
@@ -83,10 +84,10 @@ pub async fn check_response_status(
     if !response.status().is_success() {
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
-        return Err(TranslationError::ApiError(format!(
-            "HTTP {}: {}",
-            status, text
-        )));
+        return Err(TranslationError::ApiError {
+            status: Some(status.as_u16()),
+            message: format!("HTTP {}: {}", status, text),
+        });
     }
     Ok(response)
 }
@@ -115,6 +116,15 @@ mod tests {
         }
         assert!(split_text_preserving_boundaries("", 3).is_empty());
         assert!(split_text_preserving_boundaries("test", 0).is_empty());
+    }
+
+    #[test]
+    fn line_chunks_count_characters_not_bytes() {
+        // Three lines of ten Japanese characters (thirty bytes each).
+        let line = "あいうえおかきくけこ";
+        let text = [line; 3].join("\n");
+        let chunks = split_text_into_line_chunks(&text, 21);
+        assert_eq!(chunks, [format!("{line}\n{line}"), line.to_string()]);
     }
 
     #[test]

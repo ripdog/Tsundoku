@@ -61,9 +61,9 @@ pub mod qobject {
     }
 
     extern "RustQt" {
-        /// Every novel.
+        /// Every novel, sorted by `translated`, `added`, `read` or `title`.
         #[qinvokable]
-        fn novels(self: &Backend) -> QString;
+        fn novels(self: &Backend, sort: &QString) -> QString;
 
         /// A novel and its chapters.
         #[qinvokable]
@@ -329,8 +329,9 @@ fn optional(text: &QString) -> Option<String> {
 }
 
 impl qobject::Backend {
-    fn novels(&self) -> QString {
-        respond(running().and_then(App::novels))
+    fn novels(&self, sort: &QString) -> QString {
+        let sort = views::LibrarySort::parse(&sort.to_string());
+        respond(running().and_then(|app| app.novels(sort)))
     }
 
     fn novel(&self, novel: &QString) -> QString {

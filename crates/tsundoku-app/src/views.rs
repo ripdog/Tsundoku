@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use tsundoku_core::job::review::{ReviewFile, ReviewName};
 use tsundoku_core::job::status::JobStatus;
+use tsundoku_core::llm::ProblemKind;
 use tsundoku_core::name_mapping::NamePart;
 use tsundoku_core::queue::QueueEntry;
 use tsundoku_store::{Library, Novel, NovelKey, ReadingPosition, Translation, TranslationId};
@@ -41,11 +42,21 @@ pub struct NovelView {
     pub translated: usize,
     /// Where the reader left off.
     pub position: Option<ReadingPosition>,
+    /// When it entered the library (ms since the Unix epoch).
+    pub added_ms: Option<u64>,
+    /// When a chapter was last translated.
+    pub translated_ms: Option<u64>,
+    /// When it was last read.
+    pub read_ms: Option<u64>,
 }
 
 fn novel_view(library: &Library, novel: Novel) -> Result<NovelView> {
     let chapters = library.chapters(&novel.key)?;
+    let activity = library.novel_activity(&novel.key)?;
     Ok(NovelView {
+        added_ms: activity.added_ms,
+        translated_ms: activity.translated_ms,
+        read_ms: activity.read_ms,
         key: novel.key.to_string(),
         site: novel.key.site.clone(),
         source_id: novel.key.source_id.clone(),
@@ -58,13 +69,45 @@ fn novel_view(library: &Library, novel: Novel) -> Result<NovelView> {
     })
 }
 
-/// Every novel, most recently read first, then by title.
-pub fn novels(library: &Library) -> Result<Vec<NovelView>> {
-    library
+/// How to order the library.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySort {
+    /// Most recently translated first.
+    #[default]
+    Translated,
+    /// Most recently added first.
+    Added,
+    /// Most recently read first.
+    Read,
+    /// By title (English where known).
+    Title,
+}
+
+impl LibrarySort {
+    /// Reads `translated`, `added`, `read` or `title`; anything else is the default.
+    pub fn parse(text: &str) -> Self {
+        serde_json::from_value(serde_json::Value::String(text.to_string())).unwrap_or_default()
+    }
+}
+
+/// Every novel, in the order asked for. Novels without the time sorted on
+/// come last; ties go by title.
+pub fn novels(library: &Library, sort: LibrarySort) -> Result<Vec<NovelView>> {
+    let mut novels = library
         .novels()?
         .into_iter()
         .map(|novel| novel_view(library, novel))
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    let time = |novel: &NovelView| match sort {
+        LibrarySort::Translated => novel.translated_ms,
+        LibrarySort::Added => novel.added_ms,
+        LibrarySort::Read => novel.read_ms,
+        LibrarySort::Title => None,
+    };
+    // `library.novels()` is already in title order; a stable sort keeps it for ties.
+    novels.sort_by_key(|novel| std::cmp::Reverse(time(novel)));
+    Ok(novels)
 }
 
 /// A chapter in a novel's chapter list.
@@ -444,15 +487,41 @@ pub struct EntryView {
     pub entry: QueueEntry,
     /// Its live progress.
     pub status: JobStatus,
+    /// Problems met, most frequent first: "network errors: 3".
+    pub problem_counts: Vec<ProblemCount>,
+}
+
+/// How many times a job met one kind of problem.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProblemCount {
+    /// The kind, as an identifier: `network`, `refusal`, ...
+    pub kind: ProblemKind,
+    /// The kind, for people: "network errors".
+    pub label: String,
+    /// How many times.
+    pub count: u32,
 }
 
 /// Every queue entry, in order.
 pub fn queue(entries: Vec<QueueEntry>) -> Vec<EntryView> {
     entries
         .into_iter()
-        .map(|entry| EntryView {
-            status: entry.status.clone(),
-            entry,
+        .map(|entry| {
+            let mut problem_counts: Vec<ProblemCount> = entry
+                .problems
+                .iter()
+                .map(|(kind, count)| ProblemCount {
+                    kind: *kind,
+                    label: kind.label().to_string(),
+                    count: *count,
+                })
+                .collect();
+            problem_counts.sort_by_key(|problem| std::cmp::Reverse(problem.count));
+            EntryView {
+                status: entry.status.clone(),
+                problem_counts,
+                entry,
+            }
         })
         .collect()
 }
@@ -477,6 +546,9 @@ pub struct JobRequest {
     /// Translate chapters again even if already translated.
     #[serde(default)]
     pub retranslate: bool,
+    /// Only look for names in chapters up to this one.
+    #[serde(default)]
+    pub scout_limit: Option<u32>,
 }
 
 fn yes() -> bool {
@@ -500,6 +572,7 @@ impl JobRequest {
         spec.end = self.end.filter(|n| *n > 0);
         spec.scout.enabled = self.scout;
         spec.scout.review = self.scout && self.review;
+        spec.scout.limit = self.scout_limit.filter(|n| *n > 0);
         spec.retranslate = self.retranslate;
         Ok(spec)
     }
@@ -630,7 +703,7 @@ mod tests {
     #[test]
     fn lists_novels_and_chapters_with_translated_titles() {
         let (library, _, _) = library();
-        let novels = novels(&library).unwrap();
+        let novels = novels(&library, LibrarySort::Title).unwrap();
         assert_eq!(novels.len(), 1);
         assert_eq!((novels[0].chapters, novels[0].translated), (2, 1));
         assert_eq!(parse_key(&novels[0].key).unwrap(), key());
@@ -642,6 +715,46 @@ mod tests {
         );
         assert_eq!(detail.chapters[1].translated_title, None);
         assert!(parse_key("nonsense").is_err());
+    }
+
+    #[test]
+    fn sorts_the_library() {
+        let mut library = Library::open_in_memory().unwrap();
+        let older = NovelKey::new("syosetu", "a");
+        let newer = NovelKey::new("syosetu", "b");
+        library
+            .set_novel_info(&older, Some("Zの物語"), Some("Zed"), None, None)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        library
+            .set_novel_info(&newer, Some("Aの物語"), Some("Ay"), None, None)
+            .unwrap();
+        let order = |library: &Library, sort| -> Vec<String> {
+            novels(library, sort)
+                .unwrap()
+                .into_iter()
+                .map(|novel| novel.source_id)
+                .collect()
+        };
+        assert_eq!(order(&library, LibrarySort::Added), ["b", "a"]);
+        assert_eq!(order(&library, LibrarySort::Title), ["b", "a"]);
+        // Neither is translated or read: title order.
+        assert_eq!(order(&library, LibrarySort::Translated), ["b", "a"]);
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        library
+            .set_reading_position(
+                &older,
+                ReadingPosition {
+                    number: 1,
+                    paragraph: 0,
+                    fraction: 0.0,
+                },
+            )
+            .unwrap();
+        assert_eq!(order(&library, LibrarySort::Read), ["a", "b"]);
+        assert_eq!(LibrarySort::parse("added"), LibrarySort::Added);
+        assert_eq!(LibrarySort::parse("nonsense"), LibrarySort::Translated);
     }
 
     #[test]
@@ -718,6 +831,12 @@ mod tests {
         assert!(backwards.spec().is_err());
         let empty: JobRequest = serde_json::from_str(r#"{"url": ""}"#).unwrap();
         assert!(empty.spec().is_err());
+
+        let limited: JobRequest =
+            serde_json::from_str(r#"{"url": "https://x", "scout_limit": 20}"#).unwrap();
+        let spec = limited.spec().unwrap();
+        assert!(spec.scout.enabled && spec.scout.review);
+        assert_eq!(spec.scout.limit, Some(20));
     }
 
     #[test]

@@ -3,8 +3,8 @@
 use crate::clock::{DeviceId, Hlc};
 use crate::error::StoreError;
 use crate::model::{
-    BlobHash, ChapterSummary, NameChoice, NewTranslation, Novel, NovelKey, ReadingPosition,
-    SourceChapter, Translation, TranslationId, TranslationSummary,
+    BlobHash, ChapterSummary, NameChoice, NewTranslation, Novel, NovelActivity, NovelKey,
+    ReadingPosition, SourceChapter, Translation, TranslationId, TranslationSummary,
 };
 use crate::ops::{Op, OpKind};
 use crate::schema;
@@ -462,6 +462,32 @@ impl Library {
             .query_map([], novel_from_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(novels)
+    }
+
+    /// When the novel was added, last translated and last read.
+    pub fn novel_activity(&self, novel: &NovelKey) -> Result<NovelActivity, StoreError> {
+        let (added, translated, read): (Option<String>, Option<String>, Option<String>) =
+            self.connection.query_row(
+                "SELECT
+                   (SELECT min(hlc) FROM (
+                      SELECT min(hlc) AS hlc FROM source_revisions WHERE novel = ?1
+                      UNION ALL SELECT title_hlc FROM novels WHERE novel = ?1
+                      UNION ALL SELECT translated_title_hlc FROM novels WHERE novel = ?1
+                      UNION ALL SELECT source_url_hlc FROM novels WHERE novel = ?1)),
+                   (SELECT max(hlc) FROM translations WHERE novel = ?1),
+                   (SELECT hlc FROM reading_positions WHERE novel = ?1)",
+                [novel.db_key()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+        let wall_ms = |hlc: Option<String>| {
+            hlc.and_then(|hlc| hlc.parse::<Hlc>().ok())
+                .map(|hlc| hlc.wall_ms)
+        };
+        Ok(NovelActivity {
+            added_ms: wall_ms(added),
+            translated_ms: wall_ms(translated),
+            read_ms: wall_ms(read),
+        })
     }
 
     /// The newest revision of a chapter's original text.

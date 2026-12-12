@@ -1,5 +1,6 @@
 //! Events reported by a running job.
 
+use crate::llm::ProblemKind;
 use crate::name_scout::NameScoutEvent;
 use crate::translator::TranslationEvent;
 use std::path::PathBuf;
@@ -72,6 +73,11 @@ pub enum JobEvent {
     },
     /// The novel title is being translated, the first time the novel is seen.
     TranslatingFolderTitle,
+    /// The novel's English title, from the library or just translated.
+    NovelTitleTranslated {
+        /// English title.
+        title: String,
+    },
     /// The story folder for text files was chosen (only when text files are enabled).
     StoryFolder {
         /// Folder name inside the output directory.
@@ -167,4 +173,15 @@ pub enum JobEvent {
         /// Text file written inside the story folder, if text files are enabled.
         file: Option<String>,
     },
+}
+
+impl JobEvent {
+    /// The problem this event reports, if it is one worth counting.
+    pub fn problem(&self) -> Option<ProblemKind> {
+        match self {
+            JobEvent::Scout(NameScoutEvent::Notice(notice)) => notice.problem,
+            JobEvent::Translation(TranslationEvent::Notice(notice)) => notice.problem,
+            _ => None,
+        }
+    }
 }

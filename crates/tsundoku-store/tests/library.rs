@@ -336,3 +336,40 @@ fn settings_converge_on_the_latest_write_per_key() {
         "a cleared value is kept as null"
     );
 }
+
+#[test]
+fn activity_records_when_a_novel_was_added_translated_and_read() {
+    let mut library = Library::open_in_memory().unwrap();
+    assert_eq!(
+        library.novel_activity(&novel()).unwrap(),
+        tsundoku_store::NovelActivity::default()
+    );
+    library
+        .set_novel_info(&novel(), Some("無職転生"), None, None, None)
+        .unwrap();
+    let added = library.novel_activity(&novel()).unwrap().added_ms.unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let source = library
+        .add_source_chapter(&novel(), 1, "第一話", None, "本文")
+        .unwrap();
+    library
+        .add_translation(translation(&source, "m", "Text"))
+        .unwrap();
+    let activity = library.novel_activity(&novel()).unwrap();
+    assert_eq!(activity.added_ms, Some(added));
+    assert!(activity.translated_ms.unwrap() > added);
+    assert_eq!(activity.read_ms, None);
+
+    library
+        .set_reading_position(
+            &novel(),
+            ReadingPosition {
+                number: 1,
+                paragraph: 0,
+                fraction: 0.0,
+            },
+        )
+        .unwrap();
+    let read = library.novel_activity(&novel()).unwrap().read_ms.unwrap();
+    assert!(read >= activity.translated_ms.unwrap());
+}

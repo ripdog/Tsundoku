@@ -178,9 +178,9 @@ impl Tsundoku {
         env!("CARGO_PKG_VERSION").to_string()
     }
 
-    /// Every novel.
-    pub fn novels(&self) -> String {
-        respond(self.app.novels())
+    /// Every novel, sorted by `translated`, `added`, `read` or `title`.
+    pub fn novels(&self, sort: String) -> String {
+        respond(self.app.novels(views::LibrarySort::parse(&sort)))
     }
 
     /// A novel and its chapters.

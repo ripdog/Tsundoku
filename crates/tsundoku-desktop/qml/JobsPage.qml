@@ -35,6 +35,17 @@ Kirigami.ScrollablePage {
             ids = newIds
     }
 
+    function englishTitle(job) {
+        return job.translated_title || job.status.novel_translated_title || ""
+    }
+
+    /// "Network errors: 3 · Content refusals: 1"
+    function problems(job) {
+        return job.problem_counts
+            .map(problem => problem.label.charAt(0).toUpperCase() + problem.label.slice(1) + ": " + problem.count)
+            .join(" · ")
+    }
+
     function act(action, id) {
         applicationWindow().unwrap(Backend.jobAction(action, id))
     }
@@ -91,14 +102,31 @@ Kirigami.ScrollablePage {
                 spacing: Kirigami.Units.smallSpacing
 
                 RowLayout {
+                    id: titleRow
                     Layout.fillWidth: true
+                    readonly property string english: page.englishTitle(card.job)
+                    // The original title follows the English one when both fit.
+                    readonly property bool showOriginal: english !== "" && !!card.job.title
+                        && heading.implicitWidth + original.implicitWidth + stateChip.implicitWidth
+                           + spacing * 2 <= width
+
                     Kirigami.Heading {
-                        Layout.fillWidth: true
+                        id: heading
+                        Layout.fillWidth: !titleRow.showOriginal
                         level: 4
                         elide: Text.ElideRight
-                        text: card.job.title || card.job.spec.url
+                        text: titleRow.english || card.job.title || card.job.spec.url
+                    }
+                    Controls.Label {
+                        id: original
+                        Layout.fillWidth: true
+                        visible: titleRow.showOriginal
+                        elide: Text.ElideRight
+                        opacity: 0.7
+                        text: card.job.title || ""
                     }
                     Kirigami.Chip {
+                        id: stateChip
                         text: page.stateNames[card.job.state] || card.job.state
                         checkable: false
                         closable: false
@@ -123,8 +151,8 @@ Kirigami.ScrollablePage {
                     Layout.fillWidth: true
                     visible: card.active && card.job.status.total > 0
                     from: 0
-                    to: Math.max(1, card.job.status.total)
-                    value: card.job.status.done
+                    to: 1
+                    value: card.job.status.progress
                 }
 
                 Controls.Label {
@@ -146,6 +174,14 @@ Kirigami.ScrollablePage {
                         opacity: 0.8
                         elide: Text.ElideRight
                     }
+                }
+
+                Controls.Label {
+                    Layout.fillWidth: true
+                    visible: card.job.problem_counts.length > 0
+                    wrapMode: Text.Wrap
+                    color: Kirigami.Theme.neutralTextColor
+                    text: page.problems(card.job)
                 }
 
                 Kirigami.InlineMessage {

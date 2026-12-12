@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Description
@@ -16,6 +18,8 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -34,19 +38,49 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(backend: Backend, navigator: Navigator) {
-    val novels = rememberLoader(backend, refreshOn = setOf(Change.Library)) { call<List<NovelView>> { novels() } }
+    val prefs = LocalContext.current.getSharedPreferences("library", android.content.Context.MODE_PRIVATE)
+    var sort by remember { mutableStateOf(LibrarySort.of(prefs.getString("sort", null))) }
+    val novels = rememberLoader(backend, sort, refreshOn = setOf(Change.Library)) {
+        call<List<NovelView>> { novels(sort.value) }
+    }
     var query by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
     val (scope, snackbar) = rememberActions()
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Library") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Library") },
+                actions = {
+                    IconButton(onClick = { sorting = true }) {
+                        Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort")
+                    }
+                    DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
+                        LibrarySort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                trailingIcon = {
+                                    if (option == sort) Icon(Icons.Outlined.Check, contentDescription = "Selected")
+                                },
+                                onClick = {
+                                    sorting = false
+                                    sort = option
+                                    prefs.edit().putString("sort", option.value).apply()
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -91,6 +125,7 @@ fun LibraryScreen(backend: Backend, navigator: Navigator) {
                                     novel.title?.takeIf { novel.translatedTitle != null },
                                     "${siteName(novel.site)} · ${novel.translated} of ${novel.chapters} translated",
                                     novel.position?.let { "reading chapter ${it.number}" },
+                                    sort.time(novel)?.let { "${sort.verb} ${relativeTime(it)}" },
                                 ).joinToString(" · "),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,

@@ -5,8 +5,8 @@
 
 use crate::config::{ApiConfig, TranslationConfig};
 use crate::error::TranslationError;
+use crate::llm::{ProblemKind, ReplyProgress};
 use crate::progress::Reporter;
-use futures::StreamExt;
 use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -198,7 +198,7 @@ pub enum TranslationStage {
     Idle,
     /// Worker is translating a chapter title.
     Title,
-    /// Worker is between content chunks.
+    /// The request is sent and the model has not started its answer.
     Preparing,
     /// Worker is translating chapter content.
     Content,
@@ -217,6 +217,8 @@ pub struct TranslationProgress {
     pub total_chunks: u32,
     /// Number of translated characters received for the current chunk.
     pub chars: usize,
+    /// Characters of reasoning received, for models that stream their thinking.
+    pub thinking_chars: usize,
     /// Seconds elapsed since the current chunk started.
     pub elapsed_secs: f64,
     /// Current translation stage.
@@ -232,8 +234,17 @@ impl TranslationProgress {
             chunk: 0,
             total_chunks: 0,
             chars: 0,
+            thinking_chars: 0,
             elapsed_secs: 0.0,
             stage: TranslationStage::Idle,
+        }
+    }
+
+    /// How far the model's reply has got.
+    pub fn reply(&self) -> ReplyProgress {
+        ReplyProgress {
+            thinking_chars: self.thinking_chars,
+            reply_chars: self.chars,
         }
     }
 }
@@ -249,6 +260,8 @@ pub struct TranslationNotice {
     pub message: String,
     /// True when retries are exhausted, false for retryable warnings.
     pub error: bool,
+    /// The kind of problem, when this notice reports one worth counting.
+    pub problem: Option<ProblemKind>,
 }
 
 /// Event emitted while translating.
@@ -275,44 +288,6 @@ struct ChatRequest {
     model: String,
     messages: Vec<Message>,
     stream: bool,
-}
-
-/// Response from the chat completions API (non-streaming).
-/// Used for non-streaming API calls.
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct ChatResponse {
-    choices: Vec<Choice>,
-}
-
-/// A single choice in the response.
-#[derive(Debug, Deserialize)]
-struct Choice {
-    #[allow(dead_code)]
-    message: Option<ResponseMessage>,
-    delta: Option<Delta>,
-    #[allow(dead_code)]
-    index: u32,
-}
-
-/// Message content in a non-streaming response.
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct ResponseMessage {
-    role: String,
-    content: String,
-}
-
-/// Delta content in a streaming response.
-#[derive(Debug, Deserialize)]
-struct Delta {
-    content: Option<String>,
-}
-
-/// Streaming chunk from the API.
-#[derive(Debug, Deserialize)]
-struct StreamChunk {
-    choices: Vec<Choice>,
 }
 
 /// Translator for converting source-language text to English.
@@ -373,14 +348,13 @@ impl Translator {
                 chunk: 0,
                 total_chunks: 0,
             });
-            report(position, 0, Duration::ZERO, TranslationStage::Title);
 
             let mut history = vec![Message {
                 role: "system".to_string(),
                 content: self.title_prompt.clone(),
             }];
 
-            self.translate_single_chunk(text, &mut history, position)
+            self.translate_chunk_with_retries(text, &mut history, position)
                 .await
         } else {
             let paragraphs = split_lines(text);
@@ -425,11 +399,6 @@ impl Translator {
                 total_chunks,
             });
 
-            // Report "Preparing" status before starting each chunk after the first
-            if i > 0 {
-                report(position, 0, Duration::ZERO, TranslationStage::Preparing);
-            }
-
             let input = format_chunk(chunk, markers);
             match self
                 .translate_chunk_with_retries(&input, &mut history, position)
@@ -448,6 +417,7 @@ impl Translator {
                                 notify(
                                     position,
                                     false,
+                                    Some(ProblemKind::LostMarkers),
                                     "Model did not keep paragraph markers; this chunk is aligned as a whole."
                                         .to_string(),
                                 );
@@ -507,20 +477,16 @@ impl Translator {
                 Ok(translated) => return Ok(translated),
                 Err(error) => error,
             };
-            if matches!(error, TranslationError::Refused(_)) {
-                history.truncate(1);
-                notify(
-                    position,
-                    false,
-                    "Model refused translation; cleared conversation history before retry."
-                        .to_string(),
-                );
-            }
             attempt += 1;
+            let refused = matches!(error, TranslationError::Refused(_));
+            if refused {
+                history.truncate(1);
+            }
             if attempt >= retries {
                 notify(
                     position,
                     true,
+                    error.problem(),
                     format!("Translation failed after all retries: {}", error),
                 );
                 return Err(match error {
@@ -530,12 +496,17 @@ impl Translator {
             }
             // Exponential backoff
             let delay = Duration::from_secs(2u64.pow(attempt));
+            let what = if refused {
+                "Model refused translation; cleared conversation history".to_string()
+            } else {
+                format!("Translation failed ({})", error)
+            };
             notify(
                 position,
                 false,
+                error.problem(),
                 format!(
-                    "Translation failed ({}), retrying in {:?} (attempt {}/{})",
-                    error,
+                    "{what}; retrying in {:?} (attempt {}/{})",
                     delay,
                     attempt + 1,
                     retries
@@ -566,88 +537,18 @@ impl Translator {
             stream: true,
         };
 
-        // Make streaming request
         let url = format!("{}/chat/completions", self.api_config.base_url);
-        let response = self
+        let request = self
             .client
             .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_config.key))
             .header("Content-Type", "application/json")
-            .json(&request)
-            .send()
-            .await?;
-
-        let response = crate::utils::check_response_status(response).await?;
-
-        // Stream and accumulate response
-        let mut full_response = String::new();
-        let start_time = Instant::now();
-        let mut last_update = Instant::now();
-
-        let mut stream = response.bytes_stream();
-        let mut buffer = String::new();
-        let mut done = false;
-
-        'streaming: loop {
-            let chunk_result = stream.next().await;
-            let Some(chunk_result) = chunk_result else {
-                break;
-            };
-            let bytes = chunk_result?;
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
-
-            // Parse SSE data lines (handle partial lines across chunks)
-            while let Some(pos) = buffer.find('\n') {
-                let mut line = buffer[..pos].to_string();
-                buffer = buffer[pos + 1..].to_string();
-
-                if line.ends_with('\r') {
-                    line.pop();
-                }
-
-                let data = if let Some(data) = line.strip_prefix("data: ") {
-                    Some(data)
-                } else if let Some(data) = line.strip_prefix("data:") {
-                    Some(data.trim_start())
-                } else {
-                    None
-                };
-
-                let Some(data) = data else {
-                    continue;
-                };
-
-                if data.trim() == "[DONE]" {
-                    done = true;
-                    break;
-                }
-
-                // Try to parse as JSON
-                if let Ok(chunk) = serde_json::from_str::<StreamChunk>(data) {
-                    for choice in chunk.choices {
-                        if let Some(delta) = choice.delta
-                            && let Some(content) = delta.content
-                        {
-                            full_response.push_str(&content);
-
-                            // Update progress display every second
-                            if last_update.elapsed() >= Duration::from_secs(1) {
-                                report_content(position, &full_response, start_time.elapsed());
-                                last_update = Instant::now();
-                            }
-                        }
-                    }
-                }
-            }
-
-            if done {
-                break 'streaming;
-            }
-        }
-
-        if !full_response.is_empty() {
-            report_content(position, &full_response, start_time.elapsed());
-        }
+            .json(&request);
+        let started = Instant::now();
+        let full_response = crate::llm::stream_chat(request, |reply| {
+            report(position, reply, started.elapsed());
+        })
+        .await?;
 
         // Validate response
         let trimmed = full_response.trim().to_string();
@@ -697,37 +598,36 @@ impl Translator {
     }
 }
 
-/// Reports streaming progress for the current chunk.
-fn report_content(position: Option<ChunkProgress<'_>>, response: &str, elapsed: Duration) {
-    let stage = match position {
-        Some(p) if p.total_chunks == 0 => TranslationStage::Title,
-        _ => TranslationStage::Content,
+/// Reports how far the model's reply to the current chunk has got.
+fn report(position: Option<ChunkProgress<'_>>, reply: ReplyProgress, elapsed: Duration) {
+    let Some(p) = position else { return };
+    let stage = if p.total_chunks == 0 {
+        TranslationStage::Title
+    } else if reply.reply_chars == 0 {
+        TranslationStage::Preparing
+    } else {
+        TranslationStage::Content
     };
-    report(position, response.chars().count(), elapsed, stage);
+    p.info
+        .reporter
+        .report(TranslationEvent::Progress(TranslationProgress {
+            worker: p.info.worker,
+            chapter: p.info.chapter,
+            chunk: p.chunk,
+            total_chunks: p.total_chunks,
+            chars: reply.reply_chars,
+            thinking_chars: reply.thinking_chars,
+            elapsed_secs: elapsed.as_secs_f64(),
+            stage,
+        }));
 }
 
-fn report(
+fn notify(
     position: Option<ChunkProgress<'_>>,
-    chars: usize,
-    elapsed: Duration,
-    stage: TranslationStage,
+    error: bool,
+    problem: Option<ProblemKind>,
+    message: String,
 ) {
-    if let Some(p) = position {
-        p.info
-            .reporter
-            .report(TranslationEvent::Progress(TranslationProgress {
-                worker: p.info.worker,
-                chapter: p.info.chapter,
-                chunk: p.chunk,
-                total_chunks: p.total_chunks,
-                chars,
-                elapsed_secs: elapsed.as_secs_f64(),
-                stage,
-            }));
-    }
-}
-
-fn notify(position: Option<ChunkProgress<'_>>, error: bool, message: String) {
     if let Some(p) = position {
         p.info
             .reporter
@@ -736,6 +636,7 @@ fn notify(position: Option<ChunkProgress<'_>>, error: bool, message: String) {
                 chunk: p.chunk,
                 message,
                 error,
+                problem,
             }));
     }
 }
@@ -894,8 +795,12 @@ mod tests {
             total_chunks: 5,
         };
 
-        report_content(Some(position), "abc", Duration::from_secs(1));
-        notify(Some(position), true, "failed".to_string());
+        let reply = ReplyProgress {
+            thinking_chars: 0,
+            reply_chars: 3,
+        };
+        report(Some(position), reply, Duration::from_secs(1));
+        notify(Some(position), true, None, "failed".to_string());
 
         let Ok(TranslationEvent::Progress(progress)) = rx.try_recv() else {
             panic!("expected progress event");

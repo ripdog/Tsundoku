@@ -73,8 +73,13 @@ pub enum TranslationError {
     HttpError(#[from] reqwest::Error),
 
     /// API returned an error response
-    #[error("API error: {0}")]
-    ApiError(String),
+    #[error("API error: {message}")]
+    ApiError {
+        /// HTTP status, if the error came with one.
+        status: Option<u16>,
+        /// What the API said.
+        message: String,
+    },
 
     /// Failed to parse API response
     #[error("Failed to parse API response: {0}")]

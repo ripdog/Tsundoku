@@ -157,11 +157,25 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    Connections {
+        id: workingWatch
+        target: Backend
+        enabled: false
+        function onQueueChanged() { workingWatch.check() }
+        function check() {
+            const jobs = root.unwrap(Backend.jobs()) || []
+            if (!jobs.some(job => job.status.progress > 0 && Object.keys(job.status.workers).length > 0))
+                return
+            workingWatch.enabled = false
+            snapshotTimer.start()
+        }
+    }
+
     Component.onCompleted: {
         if (Backend.snapshotPath === "")
             return
         const page = Backend.snapshotPage
-        const novels = page === "" ? [] : (unwrap(Backend.novels()) || [])
+        const novels = page === "" ? [] : (unwrap(Backend.novels("added")) || [])
         if (page === "jobs") {
             showJobs()
         } else if (page === "settings") {
@@ -172,6 +186,11 @@ Kirigami.ApplicationWindow {
             // Waits for a job to stop for name review, then shows it.
             showJobs()
             reviewWatch.enabled = true
+            return
+        } else if (page === "working") {
+            // Waits for a job's workers to be busy, then shows it.
+            showJobs()
+            workingWatch.enabled = true
             return
         } else if (page === "add") {
             addJob("https://ncode.syosetu.com/n1234ab/")

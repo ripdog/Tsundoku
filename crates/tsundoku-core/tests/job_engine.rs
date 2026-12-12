@@ -151,15 +151,8 @@ async fn translation_api_saying(text: &str) -> MockServer {
 
 /// Name scout API reporting 太郎 as Taro.
 async fn scout_api() -> MockServer {
-    let server = MockServer::start().await;
-    let names = r#"{"names":[{"original":"太郎","english":"Taro","part":"given"}]}"#;
-    let body = serde_json::json!({ "choices": [{ "message": { "content": names } }] });
-    Mock::given(method("POST"))
-        .and(path("/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
-        .mount(&server)
-        .await;
-    server
+    translation_api_saying(r#"{"names":[{"original":"太郎","english":"Taro","part":"given"}]}"#)
+        .await
 }
 
 async fn drain(events: &mut JobEvents) -> Vec<JobEvent> {
@@ -724,6 +717,7 @@ async fn imported_novel_continues_without_redoing_work() {
 
 // ----- Job queue -----
 
+use tsundoku_core::llm::ProblemKind;
 use tsundoku_core::progress::Reporter;
 use tsundoku_core::queue::{EntryState, JobQueue, QueueEntry, QueueEvent, QueueSetup};
 
@@ -887,6 +881,70 @@ async fn queue_reports_failures_and_retries() {
         .until(|entries| state(entries, 0) == EntryState::Failed)
         .await;
     assert_eq!(scraper.downloads.load(Ordering::SeqCst), 3);
+}
+
+/// Streams `text` as a chat completion.
+fn streamed(text: &str) -> ResponseTemplate {
+    let chunk = serde_json::json!({ "choices": [{ "delta": { "content": text }, "index": 0 }] });
+    ResponseTemplate::new(200).set_body_raw(
+        format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+        "text/event-stream",
+    )
+}
+
+/// Answers "Translated", except that it refuses the first request for chapter 2's text.
+struct RefusesOnce(std::sync::atomic::AtomicBool);
+
+impl wiremock::Respond for RefusesOnce {
+    fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+        let body = String::from_utf8_lossy(&request.body);
+        if body.contains("止まった") && !self.0.swap(true, Ordering::SeqCst) {
+            streamed("I'm sorry, I can't help with that.")
+        } else {
+            streamed("Translated")
+        }
+    }
+}
+
+#[tokio::test]
+async fn queue_counts_problems_and_keeps_the_translated_title() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(RefusesOnce(Default::default()))
+        .mount(&translator)
+        .await;
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, None),
+        &two_chapters(),
+    );
+    let id = harness.queue.enqueue(spec_without_scout());
+
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+    assert_eq!(entries[0].translated_title.as_deref(), Some("Translated"));
+    assert_eq!(
+        entries[0].problems,
+        // Chapter 2 was refused; chapter 1's reply lost its paragraph markers.
+        [(ProblemKind::Refusal, 1), (ProblemKind::LostMarkers, 1)]
+            .into_iter()
+            .collect()
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.path().join("queue.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["entries"][0]["problems"]["refusal"], 1);
+    assert_eq!(saved["entries"][0]["translated_title"], "Translated");
+
+    // Retrying starts the count again.
+    harness.queue.retry(id);
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+    assert!(entries[0].problems.is_empty());
 }
 
 #[tokio::test]

@@ -16,6 +16,7 @@ Kirigami.Dialog {
         limitRange.checked = false
         retranslate.checked = again
         scout.checked = true
+        limitScout.checked = false
         review.checked = true
         visible = true
         urlField.forceActiveFocus()
@@ -28,6 +29,8 @@ Kirigami.Dialog {
             review: review.checked,
             retranslate: retranslate.checked
         }
+        if (scout.checked && limitScout.checked)
+            request.scout_limit = scoutLimit.value
         if (limitRange.checked) {
             request.start = start.value
             request.end = end.value
@@ -79,6 +82,16 @@ Kirigami.Dialog {
             id: scout
             Kirigami.FormData.label: "Names:"
             text: "Find character names first"
+        }
+        Controls.CheckBox {
+            id: limitScout
+            enabled: scout.checked
+            text: "Only look in the first chapters"
+        }
+        RowLayout {
+            visible: limitScout.checked && scout.checked
+            Controls.Label { text: "Up to chapter" }
+            Controls.SpinBox { id: scoutLimit; from: 1; to: 100000; value: 10; editable: true }
         }
         Controls.CheckBox {
             id: review

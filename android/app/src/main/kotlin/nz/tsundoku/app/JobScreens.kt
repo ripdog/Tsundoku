@@ -79,6 +79,7 @@ fun AddJobDialog(
     var start by remember { mutableStateOf("") }
     var end by remember { mutableStateOf("") }
     var scout by remember { mutableStateOf(true) }
+    var scoutLimit by remember { mutableStateOf("") }
     var review by remember { mutableStateOf(true) }
     var retranslate by remember { mutableStateOf(false) }
     val askNotifications = rememberNotificationAsk()
@@ -116,6 +117,17 @@ fun AddJobDialog(
                     )
                 }
                 Toggle("Find character names", scout) { scout = it }
+                if (scout) {
+                    OutlinedTextField(
+                        value = scoutLimit,
+                        onValueChange = { scoutLimit = it.filter(Char::isDigit) },
+                        label = { Text("Only look up to chapter") },
+                        placeholder = { Text("All chapters") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Toggle("Review names before translating", review && scout, enabled = scout) { review = it }
                 Toggle("Translate again (keeps earlier translations)", retranslate) { retranslate = it }
             }
@@ -133,6 +145,7 @@ fun AddJobDialog(
                             scout = scout,
                             review = review && scout,
                             retranslate = retranslate,
+                            scoutLimit = scoutLimit.toIntOrNull()?.takeIf { scout && it > 0 },
                         ),
                     )
                 },
@@ -238,6 +251,16 @@ private fun JobCard(job: JobEntry, onAction: (String) -> Unit, onReview: () -> U
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(job.displayTitle, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val original = job.originalTitle
+            if (job.englishTitle != null && original != null) {
+                Text(
+                    original,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             val range = listOfNotNull(job.spec.start?.let { "from $it" }, job.spec.end?.let { "to $it" })
             Text(
                 (listOf(stateLabels[job.state] ?: job.state) + range).joinToString(" · ") +
@@ -247,13 +270,29 @@ private fun JobCard(job: JobEntry, onAction: (String) -> Unit, onReview: () -> U
             )
             if (job.state == "running" && job.status.total > 0) {
                 LinearProgressIndicator(
-                    progress = { job.status.done.toFloat() / job.status.total },
+                    progress = { job.status.progress.toFloat() },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "${job.status.done} of ${job.status.total}",
+                    "${job.status.done} of ${job.status.total} chapters",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                job.status.workers.values.forEach {
+                    Text(
+                        "• $it",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (job.problemCounts.isNotEmpty()) {
+                Text(
+                    job.problemSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
             if (job.chaptersDownloaded > 0 || job.chaptersTranslated > 0) {

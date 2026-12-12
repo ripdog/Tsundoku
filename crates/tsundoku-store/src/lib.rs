@@ -31,8 +31,8 @@ pub use clock::{DeviceId, Hlc};
 pub use error::StoreError;
 pub use library::Library;
 pub use model::{
-    BlobHash, ChapterSummary, NameChoice, NewTranslation, Novel, NovelKey, ReadingPosition,
-    Segment, SourceChapter, Translation, TranslationId, TranslationSummary,
+    BlobHash, ChapterSummary, NameChoice, NewTranslation, Novel, NovelActivity, NovelKey,
+    ReadingPosition, Segment, SourceChapter, Translation, TranslationId, TranslationSummary,
 };
 pub use ops::{Op, OpKind};
 pub use shared::SharedLibrary;

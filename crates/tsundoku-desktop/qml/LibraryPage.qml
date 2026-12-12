@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as Controls
@@ -21,16 +22,42 @@ Kirigami.ScrollablePage {
             .some(text => text && text.toLowerCase().includes(needle))
     })
 
+    Settings {
+        id: prefs
+        category: "Library"
+        /// translated, added, read or title.
+        property string sort: "translated"
+    }
+
+    readonly property var sorts: [
+        { value: "translated", text: "Last translated", verb: "translated", field: "translated_ms" },
+        { value: "added", text: "Date added", verb: "added", field: "added_ms" },
+        { value: "read", text: "Last read", verb: "read", field: "read_ms" },
+        { value: "title", text: "Title" }
+    ]
+    readonly property var currentSort: sorts.find(sort => sort.value === prefs.sort) || sorts[0]
+
     function reload() {
-        const value = applicationWindow().unwrap(Backend.novels())
+        const value = applicationWindow().unwrap(Backend.novels(prefs.sort))
         if (value !== null)
             novels = value
+    }
+
+    /// "today 14:05", or a date.
+    function when(ms) {
+        const date = new Date(ms)
+        return new Date().toDateString() === date.toDateString()
+            ? "today " + date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+            : date.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
     }
 
     function describe(novel) {
         let parts = [novel.translated + " of " + novel.chapters + " chapters translated"]
         if (novel.position)
             parts.push("reading chapter " + novel.position.number)
+        const sort = currentSort
+        if (sort.field && novel[sort.field])
+            parts.push(sort.verb + " " + when(novel[sort.field]))
         return parts.join(" · ")
     }
 
@@ -54,10 +81,24 @@ Kirigami.ScrollablePage {
 
     header: Controls.ToolBar {
         visible: page.novels.length > 0
-        Kirigami.SearchField {
+        RowLayout {
             anchors.fill: parent
             anchors.margins: Kirigami.Units.smallSpacing
-            onTextChanged: page.filter = text
+            Kirigami.SearchField {
+                Layout.fillWidth: true
+                onTextChanged: page.filter = text
+            }
+            Controls.Label { text: "Sort:" }
+            Controls.ComboBox {
+                model: page.sorts
+                textRole: "text"
+                valueRole: "value"
+                currentIndex: Math.max(0, page.sorts.findIndex(sort => sort.value === prefs.sort))
+                onActivated: {
+                    prefs.sort = currentValue
+                    page.reload()
+                }
+            }
         }
     }
 

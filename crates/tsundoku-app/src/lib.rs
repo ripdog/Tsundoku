@@ -180,9 +180,9 @@ impl App {
         self.runtime.block_on(future)
     }
 
-    /// Every novel.
-    pub fn novels(&self) -> Result<Vec<views::NovelView>> {
-        self.library(|library| views::novels(library))
+    /// Every novel, in the order asked for.
+    pub fn novels(&self, sort: views::LibrarySort) -> Result<Vec<views::NovelView>> {
+        self.library(|library| views::novels(library, sort))
     }
 
     /// A novel and its chapters.

@@ -8,9 +8,11 @@ use crate::config::Config;
 use crate::error::ConfigError;
 use crate::job::status::JobStatus;
 use crate::job::{self, JobController, JobError, JobEvent, JobSpec};
+use crate::llm::ProblemKind;
 use crate::progress::Reporter;
 use crate::scrapers::ScraperRegistry;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use thiserror::Error;
@@ -72,6 +74,13 @@ pub struct QueueEntry {
     /// The novel's original title, once known.
     #[serde(default)]
     pub title: Option<String>,
+    /// The novel's English title, once known.
+    #[serde(default)]
+    pub translated_title: Option<String>,
+    /// Problems met so far (retries, refusals and the like), by kind. Kept
+    /// across restarts; cleared when the job is retried.
+    #[serde(default)]
+    pub problems: BTreeMap<ProblemKind, u32>,
     /// Why it failed.
     #[serde(default)]
     pub error: Option<String>,
@@ -244,6 +253,8 @@ impl JobQueue {
                 spec,
                 state: EntryState::Waiting,
                 title: None,
+                translated_title: None,
+                problems: BTreeMap::new(),
                 error: None,
                 chapters_downloaded: 0,
                 chapters_translated: 0,
@@ -319,6 +330,7 @@ impl JobQueue {
             {
                 entry.state = EntryState::Waiting;
                 entry.error = None;
+                entry.problems.clear();
                 entry.status = JobStatus::default();
             }
         });
@@ -517,15 +529,27 @@ async fn run_entry(shared: &Arc<Shared>, id: QueueId, spec: JobSpec) {
             };
             entry.status.apply(&event);
             let before = entry.state;
+            let mut saved = false;
+            if let Some(problem) = event.problem() {
+                *entry.problems.entry(problem).or_default() += 1;
+                saved = true;
+            }
             match &event {
-                JobEvent::NovelFound { title, .. } => entry.title = Some(title.clone()),
+                JobEvent::NovelFound { title, .. } => {
+                    entry.title = Some(title.clone());
+                    saved = true;
+                }
+                JobEvent::NovelTitleTranslated { title } => {
+                    entry.translated_title = Some(title.clone());
+                    saved = true;
+                }
                 JobEvent::NameReviewRequested { .. } if !paused => {
                     entry.state = EntryState::NeedsReview;
                 }
                 JobEvent::NameReviewAccepted if !paused => entry.state = EntryState::Running,
                 _ => {}
             }
-            entry.state != before || matches!(event, JobEvent::NovelFound { .. })
+            entry.state != before || saved
         };
         if state_changed {
             shared.change(|_| ());

@@ -119,6 +119,19 @@ pub struct Novel {
     pub oneshot: Option<bool>,
 }
 
+/// When things last happened to a novel, in milliseconds since the Unix epoch
+/// (from the library's own timestamps, so the same on every device).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NovelActivity {
+    /// When it entered the library: its first downloaded chapter, or its
+    /// details if it has no chapters yet.
+    pub added_ms: Option<u64>,
+    /// When a chapter was last translated.
+    pub translated_ms: Option<u64>,
+    /// When the reading position last moved.
+    pub read_ms: Option<u64>,
+}
+
 /// One revision of a chapter's original text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceChapter {

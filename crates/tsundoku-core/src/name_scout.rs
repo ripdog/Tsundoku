@@ -5,6 +5,7 @@
 
 use crate::config::{ApiConfig, NameScoutConfig};
 use crate::error::TranslationError;
+use crate::llm::{ProblemKind, ReplyProgress};
 use crate::name_mapping::{NameEntry, NamePart};
 use crate::progress::Reporter;
 use regex::Regex;
@@ -101,6 +102,7 @@ fn preview_text(text: &str, max_chars: usize) -> String {
 struct ChatRequest {
     model: String,
     messages: Vec<Message>,
+    stream: bool,
 }
 
 /// A message in the conversation.
@@ -108,26 +110,6 @@ struct ChatRequest {
 struct Message {
     role: String,
     content: String,
-}
-
-/// Response from the chat completions API.
-#[derive(Debug, Deserialize)]
-struct ChatResponse {
-    choices: Vec<Choice>,
-}
-
-/// A single choice in the response.
-#[derive(Debug, Deserialize)]
-struct Choice {
-    message: Option<ResponseMessage>,
-    text: Option<String>,
-    finish_reason: Option<String>,
-}
-
-/// Message content in a response.
-#[derive(Debug, Deserialize)]
-struct ResponseMessage {
-    content: Option<String>,
 }
 
 /// Parsed name entry from LLM response.
@@ -172,9 +154,9 @@ pub struct ScoutProgressInfo {
 pub enum NameScoutStatus {
     /// The worker is preparing the chunk before sending it.
     Scouting,
-    /// The worker has sent the prompt and is waiting for model processing.
+    /// The worker has sent the prompt; `reply` says how far the answer has got.
     Waiting,
-    /// The worker is retrying after an API, refusal, or JSON parse failure.
+    /// The worker is waiting to retry after an API, refusal, or JSON parse failure.
     Retrying,
     /// The worker is parsing a model response.
     Parsing,
@@ -197,6 +179,8 @@ pub struct NameScoutProgress {
     pub elapsed_secs: f64,
     /// Current worker status.
     pub status: NameScoutStatus,
+    /// How far the model's reply has got, while waiting for it.
+    pub reply: ReplyProgress,
 }
 
 impl NameScoutProgress {
@@ -210,6 +194,7 @@ impl NameScoutProgress {
             chars: 0,
             elapsed_secs: 0.0,
             status: NameScoutStatus::Scouting,
+            reply: ReplyProgress::default(),
         }
     }
 }
@@ -225,6 +210,8 @@ pub struct NameScoutNotice {
     pub message: String,
     /// True for fatal errors, false for retryable warnings.
     pub error: bool,
+    /// The kind of problem, when this notice reports one worth counting.
+    pub problem: Option<ProblemKind>,
 }
 
 /// Event emitted while name scouting is running.
@@ -234,6 +221,46 @@ pub enum NameScoutEvent {
     Progress(NameScoutProgress),
     /// Permanent warning or error output.
     Notice(NameScoutNotice),
+}
+
+/// The chunk a worker is on, for progress reports and notices.
+struct ChunkPosition<'a> {
+    info: Option<&'a ScoutProgressInfo>,
+    chunk: usize,
+    total_chunks: usize,
+    chars: usize,
+    started: Instant,
+}
+
+impl ChunkPosition<'_> {
+    fn report(&self, status: NameScoutStatus, reply: ReplyProgress) {
+        if let Some(info) = self.info {
+            info.reporter
+                .report(NameScoutEvent::Progress(NameScoutProgress {
+                    worker: info.worker,
+                    chapter: info.chapter,
+                    chunk: self.chunk as u32,
+                    total_chunks: self.total_chunks as u32,
+                    chars: self.chars,
+                    elapsed_secs: self.started.elapsed().as_secs_f64(),
+                    status,
+                    reply,
+                }));
+        }
+    }
+
+    fn notice(&self, error: bool, problem: Option<ProblemKind>, message: String) {
+        if let Some(info) = self.info {
+            info.reporter
+                .report(NameScoutEvent::Notice(NameScoutNotice {
+                    chapter: info.chapter,
+                    chunk: self.chunk as u32,
+                    message,
+                    error,
+                    problem,
+                }));
+        }
+    }
 }
 
 impl NameScout {
@@ -263,18 +290,18 @@ impl NameScout {
         let chunks = self.split_into_chunks(text);
         let total_chunks = chunks.len();
         let mut results = Vec::new();
+        let chapter = progress_info.map_or(0, |info| info.chapter);
 
         for (i, chunk) in chunks.iter().enumerate() {
             let chunk_num = i + 1;
-            let chunk_started = Instant::now();
-            self.report_progress(
-                chunk_num,
+            let position = ChunkPosition {
+                info: progress_info,
+                chunk: chunk_num,
                 total_chunks,
-                chunk.len(),
-                chunk_started,
-                NameScoutStatus::Scouting,
-                progress_info,
-            );
+                chars: chunk.chars().count(),
+                started: Instant::now(),
+            };
+            position.report(NameScoutStatus::Scouting, ReplyProgress::default());
 
             // Refusal/JSON retry loop for this chunk.
             let mut attempt = 0;
@@ -284,30 +311,21 @@ impl NameScout {
                 // API failures use the dedicated retry budget and abort the phase when exhausted.
                 let mut api_attempt = 0;
                 let raw_response = loop {
-                    self.report_progress(
-                        chunk_num,
-                        total_chunks,
-                        chunk.len(),
-                        chunk_started,
-                        NameScoutStatus::Waiting,
-                        progress_info,
-                    );
-
-                    match self.call_model(chunk).await {
+                    match self.call_model(chunk, &position).await {
                         Ok(raw_response) => break raw_response,
                         Err(e) => {
                             api_attempt += 1;
                             if api_attempt >= self.scout_config.retries {
-                                self.report_notice(
-                                    chunk_num,
+                                position.notice(
                                     true,
+                                    e.problem(),
                                     format!(
-                                        "Name scout API failed for chapter {}, chunk {} after {} attempts",
-                                        progress_info.map_or(0, |info| info.chapter),
+                                        "Name scout API failed for chapter {}, chunk {} after {} attempts: {}",
+                                        chapter,
                                         chunk_num,
-                                        self.scout_config.retries
+                                        self.scout_config.retries,
+                                        format_translation_error(&e)
                                     ),
-                                    progress_info,
                                 );
                                 return Err(TranslationError::RetriesExhausted {
                                     attempts: self.scout_config.retries,
@@ -315,37 +333,21 @@ impl NameScout {
                             }
 
                             let delay = Duration::from_secs(2u64.pow(api_attempt));
-                            self.report_progress(
-                                chunk_num,
-                                total_chunks,
-                                chunk.len(),
-                                chunk_started,
-                                NameScoutStatus::Retrying,
-                                progress_info,
-                            );
-                            self.report_notice(
-                                chunk_num,
+                            position.report(NameScoutStatus::Retrying, ReplyProgress::default());
+                            position.notice(
                                 false,
+                                e.problem(),
                                 format!(
                                     "API error for chapter {}, chunk {}: {}; retrying in {:?} (attempt {}/{})",
-                                    progress_info.map_or(0, |info| info.chapter),
+                                    chapter,
                                     chunk_num,
                                     format_translation_error(&e),
                                     delay,
                                     api_attempt + 1,
                                     self.scout_config.retries
                                 ),
-                                progress_info,
                             );
                             tokio::time::sleep(delay).await;
-                            self.report_progress(
-                                chunk_num,
-                                total_chunks,
-                                chunk.len(),
-                                chunk_started,
-                                NameScoutStatus::Scouting,
-                                progress_info,
-                            );
                         }
                     }
                 };
@@ -353,37 +355,21 @@ impl NameScout {
                 // Check for refusal
                 let lower = raw_response.to_lowercase();
                 if REFUSAL_PHRASES.iter().any(|p| lower.starts_with(p)) {
-                    self.report_progress(
-                        chunk_num,
-                        total_chunks,
-                        chunk.len(),
-                        chunk_started,
-                        NameScoutStatus::Retrying,
-                        progress_info,
-                    );
-                    self.report_notice(
-                        chunk_num,
+                    position.report(NameScoutStatus::Retrying, ReplyProgress::default());
+                    position.notice(
                         false,
+                        Some(ProblemKind::Refusal),
                         format!(
                             "Model refused chapter {}, chunk {}; retrying",
-                            progress_info.map_or(0, |info| info.chapter),
-                            chunk_num
+                            chapter, chunk_num
                         ),
-                        progress_info,
                     );
                     attempt += 1;
                     tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
                     continue;
                 }
 
-                self.report_progress(
-                    chunk_num,
-                    total_chunks,
-                    chunk.len(),
-                    chunk_started,
-                    NameScoutStatus::Parsing,
-                    progress_info,
-                );
+                position.report(NameScoutStatus::Parsing, ReplyProgress::default());
 
                 // Parse the response
                 match self.parse_response(&raw_response) {
@@ -394,25 +380,17 @@ impl NameScout {
                         success = true;
                     }
                     Err(e) => {
-                        self.report_progress(
-                            chunk_num,
-                            total_chunks,
-                            chunk.len(),
-                            chunk_started,
-                            NameScoutStatus::Retrying,
-                            progress_info,
-                        );
-                        self.report_notice(
-                            chunk_num,
+                        position.report(NameScoutStatus::Retrying, ReplyProgress::default());
+                        position.notice(
                             false,
+                            Some(ProblemKind::BadReply),
                             format!(
                                 "Failed to parse JSON from chapter {}, chunk {}: {}; response preview: {}; retrying",
-                                progress_info.map_or(0, |info| info.chapter),
+                                chapter,
                                 chunk_num,
                                 e,
                                 preview_text(&raw_response, 1200)
                             ),
-                            progress_info,
                         );
                         attempt += 1;
                         tokio::time::sleep(Duration::from_secs(2u64.pow(attempt))).await;
@@ -421,62 +399,18 @@ impl NameScout {
             }
 
             if !success {
-                self.report_notice(
-                    chunk_num,
+                position.notice(
                     true,
+                    None,
                     format!(
                         "Failed to process chapter {}, chunk {} after {} attempts",
-                        progress_info.map_or(0, |info| info.chapter),
-                        chunk_num,
-                        self.scout_config.json_retries
+                        chapter, chunk_num, self.scout_config.json_retries
                     ),
-                    progress_info,
                 );
             }
         }
 
         Ok(results)
-    }
-
-    fn report_progress(
-        &self,
-        chunk: usize,
-        total_chunks: usize,
-        chars: usize,
-        started: Instant,
-        status: NameScoutStatus,
-        progress_info: Option<&ScoutProgressInfo>,
-    ) {
-        if let Some(info) = progress_info {
-            info.reporter
-                .report(NameScoutEvent::Progress(NameScoutProgress {
-                    worker: info.worker,
-                    chapter: info.chapter,
-                    chunk: chunk as u32,
-                    total_chunks: total_chunks as u32,
-                    chars,
-                    elapsed_secs: started.elapsed().as_secs_f64(),
-                    status,
-                }));
-        }
-    }
-
-    fn report_notice(
-        &self,
-        chunk: usize,
-        error: bool,
-        message: String,
-        progress_info: Option<&ScoutProgressInfo>,
-    ) {
-        if let Some(info) = progress_info {
-            info.reporter
-                .report(NameScoutEvent::Notice(NameScoutNotice {
-                    chapter: info.chapter,
-                    chunk: chunk as u32,
-                    message,
-                    error,
-                }));
-        }
     }
 
     /// Split text into chunks for processing.
@@ -485,8 +419,12 @@ impl NameScout {
         crate::utils::split_text_into_line_chunks(text, chunk_size)
     }
 
-    /// Call the LLM model to extract names.
-    async fn call_model(&self, chunk: &str) -> Result<String, TranslationError> {
+    /// Asks the model for the names in a chunk, reporting its reply as it streams in.
+    async fn call_model(
+        &self,
+        chunk: &str,
+        position: &ChunkPosition<'_>,
+    ) -> Result<String, TranslationError> {
         let request = ChatRequest {
             model: self.api_config.model.clone(),
             messages: vec![
@@ -499,6 +437,7 @@ impl NameScout {
                     content: chunk.to_string(),
                 },
             ],
+            stream: true,
         };
 
         // Apply rate limiting delay
@@ -510,57 +449,24 @@ impl NameScout {
         }
 
         let url = format!("{}/chat/completions", self.api_config.base_url);
-        let response = self
+        let request = self
             .client
             .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_config.key))
             .header("Content-Type", "application/json")
             .timeout(Duration::from_secs(self.scout_config.request_timeout_sec))
-            .json(&request)
-            .send()
-            .await?;
-
-        let response = crate::utils::check_response_status(response).await?;
-        let response_text = response.text().await.map_err(TranslationError::HttpError)?;
-
-        let response_body: ChatResponse = serde_json::from_str(&response_text).map_err(|e| {
-            TranslationError::ParseError(format!(
-                "Failed to parse API response JSON: {}; response preview: {}",
-                e,
-                preview_text(&response_text, 1200)
-            ))
-        })?;
-
-        if response_body.choices.is_empty() {
-            return Err(TranslationError::ParseError(format!(
-                "No choices in API response; response preview: {}",
-                preview_text(&response_text, 1200)
-            )));
-        }
-
-        let choice = &response_body.choices[0];
-        let content = choice
-            .message
-            .as_ref()
-            .and_then(|message| message.content.as_deref())
-            .or(choice.text.as_deref())
-            .ok_or_else(|| {
-                TranslationError::ParseError(format!(
-                    "No message.content or text in first API choice; finish_reason={:?}; response preview: {}",
-                    choice.finish_reason,
-                    preview_text(&response_text, 1200)
-                ))
-            })?;
+            .json(&request);
+        let content = crate::llm::stream_chat(request, |reply| {
+            position.report(NameScoutStatus::Waiting, reply)
+        })
+        .await?;
 
         let content = content.trim();
         if content.is_empty() {
-            return Err(TranslationError::ParseError(format!(
-                "API choice content was empty; finish_reason={:?}; response preview: {}",
-                choice.finish_reason,
-                preview_text(&response_text, 1200)
-            )));
+            return Err(TranslationError::ParseError(
+                "The model's reply was empty".to_string(),
+            ));
         }
-
         Ok(content.to_string())
     }
 

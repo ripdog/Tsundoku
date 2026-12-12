@@ -2,11 +2,12 @@
 
 use crate::console::{Console, Style};
 use anyhow::{Context, Result};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 use tsundoku_core::job::{JobEvent, JobEvents, JobHandle, JobOutcome, JobPhase, ScoutSkipReason};
+use tsundoku_core::llm::{ProblemKind, thousands};
 use tsundoku_core::name_scout::{NameScoutEvent, NameScoutProgress, NameScoutStatus};
 use tsundoku_core::translator::{TranslationEvent, TranslationProgress, TranslationStage};
 
@@ -30,6 +31,7 @@ pub struct Renderer {
     oneshot: bool,
     download_section_shown: bool,
     status: StatusLine,
+    problems: BTreeMap<ProblemKind, u32>,
 }
 
 impl Renderer {
@@ -41,6 +43,7 @@ impl Renderer {
             oneshot: false,
             download_section_shown: false,
             status: StatusLine::None,
+            problems: BTreeMap::new(),
         }
     }
 
@@ -57,10 +60,22 @@ impl Renderer {
             }
         }
         self.end_status();
+        if !self.problems.is_empty() {
+            let counts: Vec<String> = self
+                .problems
+                .iter()
+                .map(|(kind, count)| format!("{}: {count}", kind.label()))
+                .collect();
+            self.console
+                .warning(&format!("Problems met: {}", counts.join(", ")));
+        }
         Ok(handle.wait().await?)
     }
 
     async fn handle(&mut self, event: JobEvent, handle: &JobHandle) -> Result<()> {
+        if let Some(problem) = event.problem() {
+            *self.problems.entry(problem).or_default() += 1;
+        }
         match event {
             JobEvent::PhaseStarted(phase) => self.phase_started(phase),
             JobEvent::ScraperSelected { name } => {
@@ -396,11 +411,16 @@ fn render_translation_stats(
                 ));
             }
             TranslationStage::Preparing => {
+                let waiting = if stat.thinking_chars > 0 {
+                    format!("thinking ({} chars)", thousands(stat.thinking_chars))
+                } else {
+                    "preparing to respond".to_string()
+                };
                 worker_parts.push(format!(
                     "{}: {}",
                     label,
                     console.muted(&format!(
-                        "ch{} preparing {}/{}",
+                        "ch{} {}/{} {waiting}",
                         stat.chapter, stat.chunk, stat.total_chunks
                     ))
                 ));
@@ -413,11 +433,12 @@ fn render_translation_stats(
                 };
                 aggregate += speed;
                 worker_parts.push(format!(
-                    "{}: ch{} {}/{} {}",
+                    "{}: ch{} {}/{} {} chars {}",
                     label,
                     stat.chapter,
                     stat.chunk,
                     stat.total_chunks,
+                    thousands(stat.chars),
                     console.style(&format!("{:.0} ch/s", speed), &[Style::Green, Style::Bold])
                 ));
             }
@@ -453,7 +474,14 @@ fn render_name_scout_stats(
             Some(stat) if stat.chapter != 0 => {
                 let status = match stat.status {
                     NameScoutStatus::Scouting => String::new(),
-                    NameScoutStatus::Waiting => format!(" {}", console.muted("waiting")),
+                    NameScoutStatus::Waiting if stat.reply.reply_chars > 0 => format!(
+                        " {}",
+                        console.muted(&format!("{} chars", thousands(stat.reply.reply_chars)))
+                    ),
+                    NameScoutStatus::Waiting if stat.reply.thinking_chars > 0 => {
+                        format!(" {}", console.muted("thinking"))
+                    }
+                    NameScoutStatus::Waiting => format!(" {}", console.muted("preparing")),
                     NameScoutStatus::Retrying => {
                         format!(" {}", console.style("retry", &[Style::Yellow, Style::Bold]))
                     }

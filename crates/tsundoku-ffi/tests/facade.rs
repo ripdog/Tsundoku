@@ -68,7 +68,7 @@ fn the_facade_starts_in_its_own_folders_and_joins_a_vault() {
     // A phone starts with no text-file mirror, and an empty library.
     let settings = value(app.settings());
     assert_eq!(settings["config"]["paths"]["write_text_files"], false);
-    assert_eq!(value(app.novels()), serde_json::json!([]));
+    assert_eq!(value(app.novels("added".into())), serde_json::json!([]));
     assert_eq!(value(app.sync_status())["configured"], false);
 
     // Bad input comes back as an error envelope, not a crash.

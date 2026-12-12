@@ -13,9 +13,11 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Translation using OpenAI-compatible APIs
 - Persistent name mapping with vote-based consensus
 - Incremental progress saving and resume capability
-- Streaming translation with real-time progress display
-- Desktop app (Linux, Qt/Kirigami): library, a reader that flips between the translation
-  and the original at the same place, a job queue with in-app name review, and settings
+- Streaming translation and name scouting with real-time progress: what the model is doing,
+  characters received, and a count of problems met (network errors, refusals and so on)
+- Desktop app (Linux, Qt/Kirigami): a library sorted by last translated, date added, last
+  read or title; a reader that flips between the translation and the original at the same
+  place; a job queue with in-app name review; and settings
 - Android app (Android 13+, phone and tablet) with the same library, reader, jobs, name
   review and settings; jobs run in the background with a notification
 - Sync between devices through your own relay, end-to-end encrypted with post-quantum
@@ -549,8 +551,8 @@ cargo run -p tsundoku-desktop
 
 `TSUNDOKU_SNAPSHOT=page.png` makes the desktop app save an image of its window and quit
 (with `QT_QPA_PLATFORM=offscreen` it needs no display). `TSUNDOKU_SNAPSHOT_PAGE` picks
-what to show: `novel`, `reader`, `original`, `names`, `jobs`, `review`, `add`,
-`settings` or `sync`.
+what to show: `novel`, `reader`, `original`, `names`, `jobs`, `working` (a job partway
+through a chapter), `review`, `add`, `settings` or `sync`.
 
 ### Creating a Release
 

@@ -382,6 +382,9 @@ async fn run_pipeline(
 ) -> Result<JobOutcome, JobError> {
     ctx.emit(JobEvent::PhaseStarted(JobPhase::Downloading));
     let translated_title = novel_translated_title(ctx).await?;
+    ctx.emit(JobEvent::NovelTitleTranslated {
+        title: translated_title.clone(),
+    });
     let mirror = if ctx.config.paths.write_text_files {
         let mirror = Mirror {
             dir: resolve_story_dir(ctx, output_dir, &translated_title).await,

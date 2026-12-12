@@ -19,8 +19,31 @@ data class NovelView(
     val chapters: Int,
     val translated: Int,
     val position: ReadingPosition? = null,
+    @SerialName("added_ms") val addedMs: Long? = null,
+    @SerialName("translated_ms") val translatedMs: Long? = null,
+    @SerialName("read_ms") val readMs: Long? = null,
 ) {
     val displayTitle: String get() = translatedTitle ?: title ?: key
+}
+
+/** Library orders; [value] is what the backend takes. */
+enum class LibrarySort(val value: String, val label: String, val verb: String?) {
+    Translated("translated", "Last translated", "translated"),
+    Added("added", "Date added", "added"),
+    Read("read", "Last read", "read"),
+    Title("title", "Title", null);
+
+    /** The time this order sorts on, for [novel]. */
+    fun time(novel: NovelView): Long? = when (this) {
+        Translated -> novel.translatedMs
+        Added -> novel.addedMs
+        Read -> novel.readMs
+        Title -> null
+    }
+
+    companion object {
+        fun of(value: String?): LibrarySort = entries.firstOrNull { it.value == value } ?: Translated
+    }
 }
 
 @Serializable
@@ -97,9 +120,12 @@ data class StatusNotice(val error: Boolean, val message: String)
 data class JobStatus(
     val phase: String? = null,
     @SerialName("novel_title") val novelTitle: String? = null,
+    @SerialName("novel_translated_title") val novelTranslatedTitle: String? = null,
     val activity: String = "",
     val done: Int = 0,
     val total: Int = 0,
+    /** How far through the current stage, 0 to 1, counting finished parts of chapters. */
+    val progress: Double = 0.0,
     val workers: Map<String, String> = emptyMap(),
     val notices: List<StatusNotice> = emptyList(),
     @SerialName("review_file") val reviewFile: String? = null,
@@ -113,15 +139,27 @@ data class JobEntry(
     /** waiting, held, running, paused, needs_review, done, failed or cancelled. */
     val state: String,
     val title: String? = null,
+    @SerialName("translated_title") val translatedTitle: String? = null,
     val error: String? = null,
     @SerialName("chapters_downloaded") val chaptersDownloaded: Int = 0,
     @SerialName("chapters_translated") val chaptersTranslated: Int = 0,
     val status: JobStatus = JobStatus(),
+    @SerialName("problem_counts") val problemCounts: List<ProblemCount> = emptyList(),
 ) {
-    val displayTitle: String get() = title ?: status.novelTitle ?: spec.url
+    val englishTitle: String? get() = translatedTitle ?: status.novelTranslatedTitle
+    val originalTitle: String? get() = title ?: status.novelTitle
+    val displayTitle: String get() = englishTitle ?: originalTitle ?: spec.url
+
+    /** "Network errors: 3 · Content refusals: 1" */
+    val problemSummary: String
+        get() = problemCounts.joinToString(" · ") { "${it.label.replaceFirstChar(Char::uppercase)}: ${it.count}" }
     val active: Boolean get() = state in setOf("waiting", "running", "needs_review")
     val finished: Boolean get() = state in setOf("done", "failed", "cancelled")
 }
+
+/** How many times a job met one kind of problem. */
+@Serializable
+data class ProblemCount(val kind: String, val label: String, val count: Int)
 
 @Serializable
 data class JobRequest(
@@ -131,6 +169,7 @@ data class JobRequest(
     val scout: Boolean = true,
     val review: Boolean = true,
     val retranslate: Boolean = false,
+    @SerialName("scout_limit") val scoutLimit: Int? = null,
 )
 
 @Serializable
