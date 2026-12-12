@@ -255,7 +255,7 @@ private fun AppLockSettings(onDialog: (LockDialog) -> Unit) {
     }
     if (!AppLock.enabled) return
     Toggle("Unlock with fingerprint or face", AppLock.biometrics, enabled = biometricsAvailable) {
-        AppLock.setBiometrics(it)
+        AppLock.allowBiometrics(it)
     }
     if (!biometricsAvailable) {
         Text(

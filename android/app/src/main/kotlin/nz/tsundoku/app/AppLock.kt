@@ -151,7 +151,7 @@ object AppLock {
     }
 
     /** Lets a fingerprint or face unlock too (only while a password is set). */
-    fun setBiometrics(on: Boolean) {
+    fun allowBiometrics(on: Boolean) {
         biometrics = on && enabled
         prefs.edit().putBoolean(KEY_BIOMETRICS, biometrics).apply()
     }
