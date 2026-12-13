@@ -54,7 +54,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /** A config field the settings page edits. */
-private enum class Kind { Text, Secret, Whole, Decimal, Flag }
+private enum class Kind { Text, Secret, Whole, Decimal, Flag, Prompt }
 
 private data class Field(val path: String, val label: String, val kind: Kind)
 
@@ -77,6 +77,11 @@ private val translationFields = listOf(
     Field("name_scout.chunk_size_chars", "Name scout chunk size (characters)", Kind.Whole),
     Field("name_scout.retries", "Name scout retries", Kind.Whole),
     Field("scraping.delay_between_requests_sec", "Delay between page downloads (seconds)", Kind.Decimal),
+)
+private val promptFields = listOf(
+    Field("prompts.content_translation", "Translating chapters", Kind.Prompt),
+    Field("prompts.title_translation", "Translating titles", Kind.Prompt),
+    Field("prompts.name_scout", "Finding names", Kind.Prompt),
 )
 private val deviceFields = listOf(
     Field("translation.workers", "Translation workers", Kind.Whole),
@@ -112,7 +117,7 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
     fun fill(settings: JsonObject) {
         val config = settings["config"]
         values.clear()
-        (apiFields + scoutFields + translationFields + deviceFields).forEach { values[it.path] = shown(config.at(it.path)) }
+        (apiFields + scoutFields + translationFields + promptFields + deviceFields).forEach { values[it.path] = shown(config.at(it.path)) }
         separateScout = config.at("scout_api").let { it != null && it != JsonNull }
         dirty = false
     }
@@ -129,11 +134,12 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
     fun save() {
         val settings = loader.value ?: return
         var config = settings["config"]?.jsonObject ?: return
-        val fields = apiFields + translationFields + deviceFields + if (separateScout) scoutFields else emptyList()
+        val fields = apiFields + translationFields + promptFields + deviceFields + if (separateScout) scoutFields else emptyList()
         for (field in fields) {
             val text = values[field.path].orEmpty().trim()
             val value: JsonElement = when (field.kind) {
                 Kind.Text, Kind.Secret -> JsonPrimitive(text)
+                Kind.Prompt -> JsonPrimitive(text.ifEmpty { return complain("${field.label}: the prompt is empty") })
                 Kind.Whole -> JsonPrimitive(text.toLongOrNull() ?: return complain("${field.label}: enter a whole number"))
                 Kind.Decimal -> JsonPrimitive(text.toDoubleOrNull() ?: return complain("${field.label}: enter a number"))
                 Kind.Flag -> JsonPrimitive(text.toBooleanStrictOrNull() ?: false)
@@ -175,6 +181,16 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
 
                 Heading("Translation", "Shared with your other devices.")
                 translationFields.forEach { FieldInput(it, values) { dirty = true } }
+
+                Heading(
+                    "Prompts",
+                    "What the model is told before each request. Shared with your other devices. " +
+                        "For Korean novels, Tsundoku reads \"Japanese\" as \"Korean\" and adds notes on names.",
+                )
+                val defaults = loader.value?.get("default_prompts")
+                promptFields.forEach { field ->
+                    PromptInput(field, values, shown(defaults.at(field.path.substringAfter('.')))) { dirty = true }
+                }
 
                 Heading("This device", "Not shared.")
                 deviceFields.forEach { FieldInput(it, values) { dirty = true } }
@@ -238,6 +254,27 @@ private fun FieldInput(field: Field, values: MutableMap<String, String>, onChang
         ),
         modifier = Modifier.fillMaxWidth().widthIn(max = 640.dp),
     )
+}
+
+/** A prompt, several lines long, with a way back to the built-in one ([builtIn]). */
+@Composable
+private fun PromptInput(field: Field, values: MutableMap<String, String>, builtIn: String, onChange: () -> Unit) {
+    val value = values[field.path].orEmpty()
+    Column(Modifier.fillMaxWidth().widthIn(max = 640.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { values[field.path] = it; onChange() },
+            label = { Text(field.label) },
+            minLines = 3,
+            maxLines = 12,
+            textStyle = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        TextButton(
+            enabled = builtIn.isNotEmpty() && value != builtIn,
+            onClick = { values[field.path] = builtIn; onChange() },
+        ) { Text("Reset to default") }
+    }
 }
 
 /** What a password dialog for the app lock is for. */

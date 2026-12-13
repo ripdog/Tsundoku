@@ -33,6 +33,18 @@ Kirigami.ScrollablePage {
         dirty = true
     }
 
+    /// Scrolls to the prompts (for snapshots).
+    function showPrompts() {
+        promptsScroll.start()
+    }
+
+    Timer {
+        id: promptsScroll
+        // Once the form has laid itself out.
+        interval: 500
+        onTriggered: page.flickable.contentY = promptsSection.mapToItem(page.flickable.contentItem, 0, 0).y
+    }
+
     function save() {
         const value = applicationWindow().unwrap(Backend.saveSettings(JSON.stringify(config)))
         if (value === null)
@@ -58,6 +70,41 @@ Kirigami.ScrollablePage {
     ]
 
     Component.onCompleted: reload()
+
+    /// A prompt, editable, with a way back to the built-in one.
+    component PromptField: ColumnLayout {
+        id: field
+        /// The key under `prompts`.
+        required property string key
+
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing
+
+        readonly property string builtIn: page.info ? page.info.default_prompts[key] : ""
+
+        Controls.TextArea {
+            id: area
+            Layout.fillWidth: true
+            // Otherwise its implicit width is the whole prompt on one line, which widens the form.
+            implicitWidth: Kirigami.Units.gridUnit * 24
+            Layout.minimumHeight: Kirigami.Units.gridUnit * 6
+            wrapMode: TextEdit.Wrap
+            text: page.config ? page.config.prompts[field.key] : ""
+            onTextChanged: if (activeFocus) page.set("prompts." + field.key, text)
+        }
+        Controls.Button {
+            text: "Reset to Default"
+            icon.name: "edit-reset"
+            enabled: page.config !== null && area.text !== field.builtIn
+            onClicked: {
+                page.set("prompts." + field.key, field.builtIn)
+                // The fields read `config`; hand it back so they show the change.
+                const config = page.config
+                page.config = null
+                page.config = config
+            }
+        }
+    }
 
     Connections {
         target: Backend
@@ -210,6 +257,35 @@ Kirigami.ScrollablePage {
             }
 
             Kirigami.Separator {
+                id: promptsSection
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Prompts"
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                text: "What the model is told before each request. Shared with your other devices. "
+                      + "For Korean novels, Tsundoku reads \"Japanese\" as \"Korean\" and adds notes on names."
+            }
+            PromptField {
+                Kirigami.FormData.label: "Translating chapters:"
+                Kirigami.FormData.labelAlignment: Qt.AlignTop
+                key: "content_translation"
+            }
+            PromptField {
+                Kirigami.FormData.label: "Translating titles:"
+                Kirigami.FormData.labelAlignment: Qt.AlignTop
+                key: "title_translation"
+            }
+            PromptField {
+                Kirigami.FormData.label: "Finding names:"
+                Kirigami.FormData.labelAlignment: Qt.AlignTop
+                key: "name_scout"
+            }
+
+            Kirigami.Separator {
                 Kirigami.FormData.isSection: true
                 Kirigami.FormData.label: "Files"
             }
@@ -237,7 +313,7 @@ Kirigami.ScrollablePage {
                 Kirigami.FormData.label: "Settings file:"
                 Layout.fillWidth: true
                 wrapMode: Text.WrapAnywhere
-                text: page.info ? page.info.config_path + " (prompts can be edited there)" : ""
+                text: page.info ? page.info.config_path : ""
             }
         }
     }

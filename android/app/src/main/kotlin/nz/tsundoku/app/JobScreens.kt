@@ -74,14 +74,18 @@ fun AddJobDialog(
     onDismiss: () -> Unit,
     onAdd: (JobRequest) -> Unit,
     title: String = "Add Novel",
+    initialRetranslate: Boolean = false,
+    /** Limits the job to chapters [initialStart] to [initialEnd]. */
+    initialStart: Int? = null,
+    initialEnd: Int? = null,
 ) {
     var url by remember { mutableStateOf(initialUrl) }
-    var start by remember { mutableStateOf("") }
-    var end by remember { mutableStateOf("") }
+    var start by remember { mutableStateOf(initialStart?.toString().orEmpty()) }
+    var end by remember { mutableStateOf(initialEnd?.toString().orEmpty()) }
     var scout by remember { mutableStateOf(true) }
     var scoutLimit by remember { mutableStateOf("") }
     var review by remember { mutableStateOf(true) }
-    var retranslate by remember { mutableStateOf(false) }
+    var retranslate by remember { mutableStateOf(initialRetranslate) }
     val askNotifications = rememberNotificationAsk()
 
     AlertDialog(

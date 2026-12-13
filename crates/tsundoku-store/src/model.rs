@@ -172,6 +172,8 @@ pub struct ChapterSummary {
     pub title: String,
     /// Translations of any revision of this chapter.
     pub translations: usize,
+    /// Where the newest revision was downloaded from.
+    pub source_url: Option<String>,
 }
 
 /// A translation to add to the library.

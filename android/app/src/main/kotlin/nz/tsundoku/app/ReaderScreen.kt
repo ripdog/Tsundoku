@@ -213,11 +213,11 @@ private fun SlidingBar(bar: HidingBar, content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
-fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: Int) {
+fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: Int, startOriginal: Boolean = false) {
     val context = LocalContext.current
     val prefs = remember { ReaderPrefs(context) }
     var translationId by remember(number) { mutableStateOf<String?>(null) }
-    var showOriginal by remember { mutableStateOf(false) }
+    var showOriginal by remember { mutableStateOf(startOriginal) }
     val chapter = rememberLoader(backend, key, number, translationId) {
         call<ReaderView> { reader(key, number.toUInt(), translationId, showOriginal) }
     }
@@ -426,14 +426,14 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
                     ) {
                         OutlinedButton(
                             enabled = chapterView.previous != null,
-                            onClick = { chapterView.previous?.let { navigator.replace(Screen.Reader(key, it)) } },
+                            onClick = { chapterView.previous?.let { navigator.replace(Screen.Reader(key, it, showOriginal)) } },
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.NavigateBefore, contentDescription = null)
                             Text("Previous")
                         }
                         OutlinedButton(
                             enabled = chapterView.next != null,
-                            onClick = { chapterView.next?.let { navigator.replace(Screen.Reader(key, it)) } },
+                            onClick = { chapterView.next?.let { navigator.replace(Screen.Reader(key, it, showOriginal)) } },
                         ) {
                             Text("Next")
                             Icon(Icons.AutoMirrored.Outlined.NavigateNext, contentDescription = null)

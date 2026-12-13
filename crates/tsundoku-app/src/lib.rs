@@ -13,7 +13,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::PathBuf;
-use tsundoku_core::config::Config;
+use tsundoku_core::config::{Config, PromptsConfig};
 use tsundoku_core::import::{self, ImportEvent};
 use tsundoku_core::progress::Reporter;
 use tsundoku_core::queue::{JobQueue, QueueEvent, QueueId, QueueSetup};
@@ -83,6 +83,8 @@ impl std::str::FromStr for JobAction {
 #[derive(Debug, Serialize)]
 pub struct SettingsView {
     config: Config,
+    /// The built-in prompts, for "Reset to Default".
+    default_prompts: PromptsConfig,
     config_path: PathBuf,
     library_path: PathBuf,
 }
@@ -326,6 +328,7 @@ impl App {
         Ok(SettingsView {
             library_path: config.library_path()?,
             config_path: Config::config_path()?,
+            default_prompts: PromptsConfig::default(),
             config,
         })
     }

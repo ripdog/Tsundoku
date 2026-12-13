@@ -529,7 +529,8 @@ impl Library {
     pub fn chapters(&self, novel: &NovelKey) -> Result<Vec<ChapterSummary>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT s.number, s.title,
-                    (SELECT count(*) FROM translations t WHERE t.novel = s.novel AND t.number = s.number)
+                    (SELECT count(*) FROM translations t WHERE t.novel = s.novel AND t.number = s.number),
+                    s.source_url
              FROM source_revisions s
              WHERE s.novel = ?1 AND s.hlc = (
                  SELECT max(hlc) FROM source_revisions r WHERE r.novel = s.novel AND r.number = s.number)
@@ -541,6 +542,7 @@ impl Library {
                     number: row.get(0)?,
                     title: row.get(1)?,
                     translations: row.get::<_, i64>(2)? as usize,
+                    source_url: row.get(3)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

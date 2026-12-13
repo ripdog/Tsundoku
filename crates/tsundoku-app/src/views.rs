@@ -42,6 +42,9 @@ pub struct NovelView {
     pub translated: usize,
     /// Where the reader left off.
     pub position: Option<ReadingPosition>,
+    /// The chapter "Continue Reading" opens: the one read last if it is still there,
+    /// otherwise the first. None without chapters.
+    pub resume_chapter: Option<u32>,
     /// When it entered the library (ms since the Unix epoch).
     pub added_ms: Option<u64>,
     /// When a chapter was last translated.
@@ -53,6 +56,12 @@ pub struct NovelView {
 fn novel_view(library: &Library, novel: Novel) -> Result<NovelView> {
     let chapters = library.chapters(&novel.key)?;
     let activity = library.novel_activity(&novel.key)?;
+    let position = library.reading_position(&novel.key)?;
+    let resume_chapter = position
+        .as_ref()
+        .map(|position| position.number)
+        .filter(|number| chapters.iter().any(|chapter| chapter.number == *number))
+        .or_else(|| chapters.first().map(|chapter| chapter.number));
     Ok(NovelView {
         added_ms: activity.added_ms,
         translated_ms: activity.translated_ms,
@@ -62,7 +71,8 @@ fn novel_view(library: &Library, novel: Novel) -> Result<NovelView> {
         source_id: novel.key.source_id.clone(),
         translated: chapters.iter().filter(|c| c.translations > 0).count(),
         chapters: chapters.len(),
-        position: library.reading_position(&novel.key)?,
+        position,
+        resume_chapter,
         title: novel.title,
         translated_title: novel.translated_title,
         source_url: novel.source_url,
@@ -121,6 +131,8 @@ pub struct ChapterItem {
     pub translated_title: Option<String>,
     /// Translations kept.
     pub translations: usize,
+    /// The chapter's page on its site, if known.
+    pub source_url: Option<String>,
 }
 
 /// A novel with its chapters.
@@ -146,6 +158,7 @@ pub fn novel(library: &Library, key: &NovelKey) -> Result<NovelDetail> {
             number: chapter.number,
             title: chapter.title,
             translations: chapter.translations,
+            source_url: chapter.source_url,
         })
         .collect();
     Ok(NovelDetail {
@@ -650,7 +663,7 @@ mod tests {
             .add_source_chapter(&key(), 1, "第一話", None, "一\n\n三\n四")
             .unwrap();
         library
-            .add_source_chapter(&key(), 2, "第二話", None, "次")
+            .add_source_chapter(&key(), 2, "第二話", Some("https://x/2"), "次")
             .unwrap();
         let translate = |paragraphs: Vec<&str>, alignment, model: &str| NewTranslation {
             novel: key(),
@@ -714,7 +727,35 @@ mod tests {
             Some("One (chunked)")
         );
         assert_eq!(detail.chapters[1].translated_title, None);
+        assert_eq!(
+            detail.chapters[1].source_url.as_deref(),
+            Some("https://x/2")
+        );
         assert!(parse_key("nonsense").is_err());
+    }
+
+    #[test]
+    fn continuing_opens_the_chapter_read_last_or_the_first() {
+        let (mut library, _, _) = library();
+        let resume =
+            |library: &Library| novels(library, LibrarySort::Title).unwrap()[0].resume_chapter;
+        assert_eq!(resume(&library), Some(1));
+        let at = |number| ReadingPosition {
+            number,
+            paragraph: 0,
+            fraction: 0.0,
+        };
+        library.set_reading_position(&key(), at(2)).unwrap();
+        assert_eq!(resume(&library), Some(2));
+        // A position in a chapter the library no longer has falls back to the first.
+        library.set_reading_position(&key(), at(9)).unwrap();
+        assert_eq!(resume(&library), Some(1));
+
+        let mut empty = Library::open_in_memory().unwrap();
+        empty
+            .set_novel_info(&key(), Some("題"), None, None, None)
+            .unwrap();
+        assert_eq!(resume(&empty), None);
     }
 
     #[test]

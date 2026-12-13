@@ -19,6 +19,8 @@ data class NovelView(
     val chapters: Int,
     val translated: Int,
     val position: ReadingPosition? = null,
+    /** The chapter "Continue Reading" opens: the one read last, or the first. */
+    @SerialName("resume_chapter") val resumeChapter: Int? = null,
     @SerialName("added_ms") val addedMs: Long? = null,
     @SerialName("translated_ms") val translatedMs: Long? = null,
     @SerialName("read_ms") val readMs: Long? = null,
@@ -52,6 +54,7 @@ data class ChapterItem(
     val title: String,
     @SerialName("translated_title") val translatedTitle: String? = null,
     val translations: Int,
+    @SerialName("source_url") val sourceUrl: String? = null,
 )
 
 @Serializable

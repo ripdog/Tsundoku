@@ -11,9 +11,14 @@ Kirigami.Dialog {
     preferredWidth: Kirigami.Units.gridUnit * 28
     standardButtons: Kirigami.Dialog.Cancel
 
-    function open(url, again) {
+    /// `from` and `to` (when not 0) limit the job to those chapters.
+    function open(url, again, from, to) {
         urlField.text = url
-        limitRange.checked = false
+        limitRange.checked = from > 0
+        if (from > 0) {
+            start.value = from
+            end.value = Math.max(from, to)
+        }
         retranslate.checked = again
         scout.checked = true
         limitScout.checked = false

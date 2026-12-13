@@ -51,17 +51,49 @@ Kirigami.ApplicationWindow {
         pageStack.push(novelPage, { novelKey: key })
     }
 
-    function openReader(key, number) {
-        pageStack.push(readerPage, { novelKey: key, number: number })
+    /// Opens a chapter; `original` starts in the original language.
+    function openReader(key, number, original) {
+        pageStack.push(readerPage, { novelKey: key, number: number, original: !!original })
+    }
+
+    /// Opens a novel from the library: its chapter list, or with only one chapter,
+    /// that chapter (the chapter list is still in the novel's menu).
+    function openStory(novel) {
+        if (novel.chapters === 1 && novel.resume_chapter !== null)
+            openReader(novel.key, novel.resume_chapter)
+        else
+            openNovel(novel.key)
+    }
+
+    /// Opens the reader where the novel was left off, or at its first chapter.
+    function continueReading(novel) {
+        if (novel.resume_chapter !== null)
+            openReader(novel.key, novel.resume_chapter)
+    }
+
+    /// Queues a job for the chapters of a novel not yet in the library.
+    function getNewChapters(url) {
+        if (unwrap(Backend.enqueue(JSON.stringify({ url: url }))) !== null)
+            showPassiveNotification("Added to the job queue")
+    }
+
+    function copyText(text, what) {
+        Backend.copyText(text)
+        showPassiveNotification(what + " copied")
+    }
+
+    function siteName(site) {
+        return ({ syosetu: "Syosetu", kakuyomu: "Kakuyomu", pixiv: "Pixiv", novelpia: "Novelpia" })[site] || site
     }
 
     function reviewNames(jobId) {
         pageStack.push(nameReviewPage, { jobId: jobId })
     }
 
-    /// Opens the add-job dialog, optionally for a known novel to translate again.
-    function addJob(url, retranslate) {
-        addJobDialog.open(url || "", !!retranslate)
+    /// Opens the add-job dialog, optionally for a known novel to translate again,
+    /// and optionally for chapters `from` to `to` only.
+    function addJob(url, retranslate, from, to) {
+        addJobDialog.open(url || "", !!retranslate, from || 0, to || 0)
     }
 
     globalDrawer: Kirigami.GlobalDrawer {
@@ -178,8 +210,10 @@ Kirigami.ApplicationWindow {
         const novels = page === "" ? [] : (unwrap(Backend.novels("added")) || [])
         if (page === "jobs") {
             showJobs()
-        } else if (page === "settings") {
+        } else if (page === "settings" || page === "prompts") {
             showSettings()
+            if (page === "prompts")
+                Qt.callLater(() => pageStack.currentItem.showPrompts())
         } else if (page === "sync") {
             showSync()
         } else if (page === "review") {
@@ -194,10 +228,15 @@ Kirigami.ApplicationWindow {
             return
         } else if (page === "add") {
             addJob("https://ncode.syosetu.com/n1234ab/")
-        } else if ((page === "novel" || page === "names") && novels.length > 0) {
-            openNovel(novels[0].key)
+        } else if (page === "library-menu" && novels.length > 0) {
+            Qt.callLater(() => pageStack.currentItem.showMenu(0))
+        } else if ((page === "novel" || page === "names" || page === "chapter-menu") && novels.length > 0) {
+            const many = novels.find(novel => novel.chapters > 1) || novels[0]
+            openNovel(many.key)
             if (page === "names")
                 Qt.callLater(() => pageStack.currentItem.showNames())
+            else if (page === "chapter-menu")
+                Qt.callLater(() => pageStack.currentItem.showChapterMenu(1))
         } else if ((page === "reader" || page === "original") && novels.length > 0) {
             openNovel(novels[0].key)
             openReader(novels[0].key, 1)

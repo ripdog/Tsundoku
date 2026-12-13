@@ -19,6 +19,11 @@ Kirigami.ScrollablePage {
         namesDialog.open()
     }
 
+    /// Opens the menu of the `index`th chapter (for snapshots).
+    function showChapterMenu(index) {
+        chapterMenu.show(detail.chapters[index])
+    }
+
     function reload() {
         const value = applicationWindow().unwrap(Backend.novel(novelKey))
         if (value !== null)
@@ -40,11 +45,7 @@ Kirigami.ScrollablePage {
             enabled: page.novel !== null && !!page.novel.source_url
             tooltip: enabled ? "Download and translate chapters not yet in the library"
                              : "Run a job from the novel's URL once to record where it comes from"
-            onTriggered: {
-                const id = applicationWindow().unwrap(Backend.enqueue(JSON.stringify({ url: page.novel.source_url })))
-                if (id !== null)
-                    applicationWindow().showPassiveNotification("Added to the job queue")
-            }
+            onTriggered: applicationWindow().getNewChapters(page.novel.source_url)
         },
         Kirigami.Action {
             text: "Names"
@@ -57,6 +58,20 @@ Kirigami.ScrollablePage {
             enabled: page.novel !== null && !!page.novel.source_url
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: applicationWindow().addJob(page.novel.source_url, true)
+        },
+        Kirigami.Action {
+            text: "Open on " + (page.novel ? applicationWindow().siteName(page.novel.site) : "Site")
+            icon.name: "internet-services"
+            enabled: page.novel !== null && !!page.novel.source_url
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: Qt.openUrlExternally(page.novel.source_url)
+        },
+        Kirigami.Action {
+            text: "Copy Link"
+            icon.name: "edit-copy"
+            enabled: page.novel !== null && !!page.novel.source_url
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: applicationWindow().copyText(page.novel.source_url, "Link")
         }
     ]
 
@@ -77,6 +92,64 @@ Kirigami.ScrollablePage {
     NamesDialog {
         id: namesDialog
         novelKey: page.novelKey
+    }
+
+    /// A chapter's right-click (or press-and-hold) menu.
+    Controls.Menu {
+        id: chapterMenu
+
+        /// A ChapterItem.
+        property var chapter: null
+        readonly property bool canTranslate: page.novel !== null && !!page.novel.source_url
+
+        function show(chapter) {
+            chapterMenu.chapter = chapter
+            popup()
+        }
+
+        Controls.Action {
+            text: "Read"
+            icon.name: "document-preview"
+            onTriggered: applicationWindow().openReader(page.novelKey, chapterMenu.chapter.number)
+        }
+        Controls.Action {
+            text: "Read Original"
+            icon.name: "languages"
+            onTriggered: applicationWindow().openReader(page.novelKey, chapterMenu.chapter.number, true)
+        }
+        Controls.Action {
+            text: "Set as Current Chapter"
+            icon.name: "bookmark-new"
+            enabled: chapterMenu.chapter !== null
+                     && (page.position === null || page.position.number !== chapterMenu.chapter.number)
+            onTriggered: {
+                // The start of the chapter, in source paragraphs.
+                if (applicationWindow().unwrap(Backend.savePosition(
+                        page.novelKey, chapterMenu.chapter.number, "", true, 0, 0)) !== null)
+                    page.reload()
+            }
+        }
+        Controls.MenuSeparator {}
+        Controls.Action {
+            text: chapterMenu.chapter && chapterMenu.chapter.translations > 0 ? "Translate Again…" : "Translate…"
+            icon.name: "view-refresh"
+            enabled: chapterMenu.canTranslate
+            onTriggered: applicationWindow().addJob(page.novel.source_url, chapterMenu.chapter.translations > 0,
+                                                    chapterMenu.chapter.number, chapterMenu.chapter.number)
+        }
+        Controls.MenuSeparator {}
+        Controls.Action {
+            text: "Open on " + (page.novel ? applicationWindow().siteName(page.novel.site) : "Site")
+            icon.name: "internet-services"
+            enabled: chapterMenu.chapter !== null && !!chapterMenu.chapter.source_url
+            onTriggered: Qt.openUrlExternally(chapterMenu.chapter.source_url)
+        }
+        Controls.Action {
+            text: "Copy Link"
+            icon.name: "edit-copy"
+            enabled: chapterMenu.chapter !== null && !!chapterMenu.chapter.source_url
+            onTriggered: applicationWindow().copyText(chapterMenu.chapter.source_url, "Link")
+        }
     }
 
     ListView {
@@ -113,6 +186,7 @@ Kirigami.ScrollablePage {
         }
 
         delegate: Delegates.SubtitleDelegate {
+            id: chapterRow
             required property var modelData
             width: ListView.view.width
             highlighted: page.position !== null && page.position.number === modelData.number
@@ -123,6 +197,12 @@ Kirigami.ScrollablePage {
                          : modelData.translations + " translations")
             icon.name: modelData.translations > 0 ? "document-preview" : "document-edit-sign"
             onClicked: applicationWindow().openReader(page.novelKey, modelData.number)
+            onPressAndHold: chapterMenu.show(modelData)
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: chapterMenu.show(chapterRow.modelData)
+            }
         }
 
         Kirigami.PlaceholderMessage {

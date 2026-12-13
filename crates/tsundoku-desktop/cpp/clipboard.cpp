@@ -19,3 +19,8 @@ void copySecretText(const QString& text)
     // The clipboard takes ownership of `mime`.
     QGuiApplication::clipboard()->setMimeData(mime);
 }
+
+void copyText(const QString& text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}

@@ -558,7 +558,12 @@ cargo run -p tsundoku-desktop
 `TSUNDOKU_SNAPSHOT=page.png` makes the desktop app save an image of its window and quit
 (with `QT_QPA_PLATFORM=offscreen` it needs no display). `TSUNDOKU_SNAPSHOT_PAGE` picks
 what to show: `novel`, `reader`, `original`, `names`, `jobs`, `working` (a job partway
-through a chapter), `review`, `add`, `settings` or `sync`.
+through a chapter), `review`, `add`, `settings`, `prompts` (settings, scrolled to them),
+`sync`, or the menus `library-menu` and `chapter-menu`. Qt sends its messages (QML errors
+included) to the journal unless `QT_FORCE_STDERR_LOGGING=1` is set.
+
+The app icon is drawn by `packaging/icon/draw.py`: edit it, then run
+`python3 packaging/icon/draw.py .` to write the desktop SVG and the Android drawables.
 
 ### Creating a Release
 

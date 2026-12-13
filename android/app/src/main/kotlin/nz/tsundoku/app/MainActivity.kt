@@ -52,7 +52,8 @@ enum class Section(val label: String, val icon: ImageVector) {
 /** A screen pushed on top of a section. */
 sealed interface Screen {
     data class Novel(val key: String) : Screen
-    data class Reader(val key: String, val number: Int) : Screen
+    /** A chapter; [original] starts in the original language. */
+    data class Reader(val key: String, val number: Int, val original: Boolean = false) : Screen
     data class Names(val key: String) : Screen
     data class Review(val jobId: Long) : Screen
     data class Login(val site: LoginSite) : Screen
@@ -190,7 +191,7 @@ private fun ScreenContent(backend: Backend, navigator: Navigator, screen: Screen
 private fun ScreenBody(backend: Backend, navigator: Navigator, screen: Screen) {
     when (screen) {
         is Screen.Novel -> NovelScreen(backend, navigator, screen.key)
-        is Screen.Reader -> ReaderScreen(backend, navigator, screen.key, screen.number)
+        is Screen.Reader -> ReaderScreen(backend, navigator, screen.key, screen.number, screen.original)
         is Screen.Names -> NamesScreen(backend, navigator, screen.key)
         is Screen.Review -> ReviewScreen(backend, navigator, screen.jobId)
         is Screen.Login -> LoginScreen(backend, navigator, screen.site)

@@ -16,6 +16,8 @@ pub mod qobject {
         include!("clipboard.h");
         #[cxx_name = "copySecretText"]
         fn copy_secret_text(text: &QString);
+        #[cxx_name = "copyText"]
+        fn copy_plain_text(text: &QString);
     }
 
     extern "RustQt" {
@@ -215,6 +217,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "copySecret"]
         fn copy_secret(self: &Backend, text: &QString);
+
+        /// Copies plain text (a link) to the clipboard.
+        #[qinvokable]
+        #[cxx_name = "copyText"]
+        fn copy_text(self: &Backend, text: &QString);
 
         /// A random recovery passphrase to offer (JSON envelope).
         #[qinvokable]
@@ -583,6 +590,10 @@ impl qobject::Backend {
 
     fn copy_secret(&self, text: &QString) {
         qobject::copy_secret_text(text);
+    }
+
+    fn copy_text(&self, text: &QString) {
+        qobject::copy_plain_text(text);
     }
 
     fn sync_generate_passphrase(&self) -> QString {

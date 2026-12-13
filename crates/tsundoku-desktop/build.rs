@@ -7,6 +7,7 @@ fn main() {
         "qml/NovelPage.qml",
         "qml/ReaderPage.qml",
         "qml/NamesDialog.qml",
+        "qml/NovelMenu.qml",
         "qml/JobsPage.qml",
         "qml/NameReviewPage.qml",
         "qml/AddJobDialog.qml",
