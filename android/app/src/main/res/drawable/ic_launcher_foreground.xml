@@ -1,10 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A stack of books. -->
+<!-- A pile of books waiting to be read. Drawn by packaging/icon/draw.py. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFF4E9D8" android:pathData="M30,68h48v10h-48z" />
-    <path android:fillColor="#FFE0B98A" android:pathData="M34,56h42v10h-42z" />
-    <path android:fillColor="#FFF4E9D8" android:pathData="M28,44h46v10h-46z" />
-    <path android:fillColor="#FFE0B98A" android:pathData="M36,32h38v10h-38z" />
+    <path android:fillColor="#47000000" android:pathData="M27,77.2a27,2.6 0 1 0 54,0a27,2.6 0 1 0 -54,0z" />
+    <path android:fillColor="#FFD4533A" android:pathData="M31,63.5h46a2,2 0 0 1 2,2v8.5a2,2 0 0 1 -2,2h-46a2,2 0 0 1 -2,-2v-8.5a2,2 0 0 1 2,-2z" />
+    <path android:fillColor="#FFB0402B" android:pathData="M30.1,73.8h47.8a1.1,1.1 0 0 1 1.1,1.1v0a1.1,1.1 0 0 1 -1.1,1.1h-47.8a1.1,1.1 0 0 1 -1.1,-1.1v-0a1.1,1.1 0 0 1 1.1,-1.1z" />
+    <path android:fillColor="#47FFFFFF" android:pathData="M30.95,64.4h46.1a0.45,0.45 0 0 1 0.45,0.45v0a0.45,0.45 0 0 1 -0.45,0.45h-46.1a0.45,0.45 0 0 1 -0.45,-0.45v-0a0.45,0.45 0 0 1 0.45,-0.45z" />
+    <path android:fillColor="#FFF3C35B" android:pathData="M33,63.5h1.7v12.5h-1.7z" />
+    <path android:fillColor="#FFF3C35B" android:pathData="M73.3,63.5h1.7v12.5h-1.7z" />
+    <path android:fillColor="#FFF7EBD3" android:pathData="M45.8,67.35h16.4a0.8,0.8 0 0 1 0.8,0.8v2.6a0.8,0.8 0 0 1 -0.8,0.8h-16.4a0.8,0.8 0 0 1 -0.8,-0.8v-2.6a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <path android:fillColor="#FF2E8A7F" android:pathData="M34,52.5h41a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2h-41a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z" />
+    <path android:fillColor="#FFF8EFDC" android:pathData="M32,54.3h42.8v7.4h-42.8z" />
+    <path android:fillColor="#FFDDCAA6" android:pathData="M32,56.6h42.8v0.6h-42.8z" />
+    <path android:fillColor="#FFDDCAA6" android:pathData="M32,58.9h42.8v0.6h-42.8z" />
+    <path android:fillColor="#FFE8A83C" android:pathData="M33,42.5h38a2,2 0 0 1 2,2v6a2,2 0 0 1 -2,2h-38a2,2 0 0 1 -2,-2v-6a2,2 0 0 1 2,-2z" />
+    <path android:fillColor="#FFC78A26" android:pathData="M32.1,50.3h39.8a1.1,1.1 0 0 1 1.1,1.1v0a1.1,1.1 0 0 1 -1.1,1.1h-39.8a1.1,1.1 0 0 1 -1.1,-1.1v-0a1.1,1.1 0 0 1 1.1,-1.1z" />
+    <path android:fillColor="#47FFFFFF" android:pathData="M32.95,43.4h38.1a0.45,0.45 0 0 1 0.45,0.45v0a0.45,0.45 0 0 1 -0.45,0.45h-38.1a0.45,0.45 0 0 1 -0.45,-0.45v-0a0.45,0.45 0 0 1 0.45,-0.45z" />
+    <path android:fillColor="#FF7D4F1A" android:pathData="M34.6,42.5h1.7v10h-1.7z" />
+    <path android:fillColor="#FF7D4F1A" android:pathData="M67.7,42.5h1.7v10h-1.7z" />
+    <path android:fillColor="#D97D4F1A" android:pathData="M44.8,45.1h14.4a0.8,0.8 0 0 1 0.8,0.8v2.6a0.8,0.8 0 0 1 -0.8,0.8h-14.4a0.8,0.8 0 0 1 -0.8,-0.8v-2.6a0.8,0.8 0 0 1 0.8,-0.8z" />
+    <group android:rotation="-5" android:pivotX="54" android:pivotY="38">
+        <path android:fillColor="#FFF1E6D0" android:pathData="M37,32.5h34a2,2 0 0 1 2,2v6a2,2 0 0 1 -2,2h-34a2,2 0 0 1 -2,-2v-6a2,2 0 0 1 2,-2z" />
+        <path android:fillColor="#FFD6C6A6" android:pathData="M36.1,40.3h35.8a1.1,1.1 0 0 1 1.1,1.1v0a1.1,1.1 0 0 1 -1.1,1.1h-35.8a1.1,1.1 0 0 1 -1.1,-1.1v-0a1.1,1.1 0 0 1 1.1,-1.1z" />
+        <path android:fillColor="#47FFFFFF" android:pathData="M36.95,33.4h34.1a0.45,0.45 0 0 1 0.45,0.45v0a0.45,0.45 0 0 1 -0.45,0.45h-34.1a0.45,0.45 0 0 1 -0.45,-0.45v-0a0.45,0.45 0 0 1 0.45,-0.45z" />
+        <path android:fillColor="#FF2B4A7A" android:pathData="M38.6,32.5h1.7v10h-1.7z" />
+        <path android:fillColor="#FF2B4A7A" android:pathData="M67.7,32.5h1.7v10h-1.7z" />
+        <path android:fillColor="#FFD4533A" android:pathData="M56,42.5h3.4v9l-1.7,-1.7l-1.7,1.7z" />
+    </group>
 </vector>
