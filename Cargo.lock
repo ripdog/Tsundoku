@@ -3745,7 +3745,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tsundoku-app"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "qrcode",
@@ -3761,7 +3761,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-cli"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3781,7 +3781,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-core"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-desktop"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "cxx",
@@ -3824,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-ffi"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "jni",
@@ -3843,7 +3843,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-relay"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3863,7 +3863,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-store"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "blake3",
  "rusqlite",
@@ -3877,7 +3877,7 @@ dependencies = [
 
 [[package]]
 name = "tsundoku-sync"
-version = "2.0.3"
+version = "2.1.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",

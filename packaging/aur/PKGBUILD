@@ -7,7 +7,7 @@
 
 pkgbase=tsundoku
 pkgname=(tsundoku tsundoku-desktop tsundoku-relay)
-pkgver=2.0.3
+pkgver=2.1.0
 pkgrel=1
 pkgdesc="Japanese and Korean web novel downloader and translator"
 arch=('x86_64' 'aarch64')
