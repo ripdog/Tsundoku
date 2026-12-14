@@ -139,6 +139,10 @@ The desktop crate needs Qt 6 and Kirigami, so `cargo build`/`cargo test` skip it
 (needs the Android SDK, an NDK and cargo-ndk). Keep logic in `tsundoku-app` (or core),
 where it is tested without Qt or Android, and keep the bridge, the FFI, QML and Kotlin thin.
 
+Don't leave an Android emulator (qemu) running. When you finish testing on one, ask
+the user whether to shut it down or keep it for more work in the session. Stop it
+with `adb -s emulator-NNNN emu kill`, or stop the background task that started it.
+
 Tests must never touch the real keyring: run them with `TSUNDOKU_KEYRING=0`.
 
 Library code never prints: it reports progress through `progress::Reporter` and
