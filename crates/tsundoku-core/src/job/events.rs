@@ -155,6 +155,12 @@ pub enum JobEvent {
         /// Chapter numbers.
         chapters: Vec<u32>,
     },
+    /// These chapters have no translation, and this job leaves them that way:
+    /// each is translated when the reader gets to it.
+    ChaptersLeftForLater {
+        /// Chapter numbers.
+        chapters: Vec<u32>,
+    },
     /// A worker started translating a chapter.
     ChapterTranslating {
         /// Worker slot.

@@ -11,6 +11,7 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
   - Novelpia (novelpia.com, Korean)
 - Automatic character name extraction and mapping using LLM
 - Translation using OpenAI-compatible APIs
+- Just-in-time translation: the first chapter at first, then each next one as you read
 - Persistent name mapping with vote-based consensus
 - Incremental progress saving and resume capability
 - Streaming translation and name scouting with real-time progress: what the model is doing,
@@ -120,6 +121,26 @@ editor_command = "kate"  # or "vim", "nano", "code", "notepad", etc.
 
 If not specified, Tsundoku will auto-detect a suitable editor based on your platform.
 
+#### What Gets Translated
+
+By default, translation is just in time (`jit`): a job downloads every chapter, but
+scouts and translates only the first one, without stopping for a name review. From then
+on, opening the last translated chapter in the desktop or Android app starts a job for
+the next one, so there is always a chapter ready ahead of you. To have jobs translate
+every chapter at once instead, with a name review, set:
+
+```toml
+[translation]
+mode = "all"  # default: "jit"
+```
+
+The apps have this under Settings, and "Translate every chapter now" when adding a novel.
+It is shared between synced devices. A job for particular chapters (`--end`), or one that
+translates again, always translates all the chapters it names.
+
+The CLI can't tell what you have read. There, use `--start N --end N` for the next
+chapter, or `--mode all`.
+
 #### Library and Text Files
 
 Everything Tsundoku downloads and translates is kept in a library database. Each
@@ -164,6 +185,8 @@ tsundoku https://ncode.syosetu.com/n1234ab/
 
 - `--start N`: Start downloading from chapter N (1-based)
 - `--end N`: Stop downloading at chapter N (1-based, inclusive); past the last chapter, it stops at the last one
+- `--mode jit|all`: Translate only the first chapter (`jit`) or every chapter (`all`);
+  see [What Gets Translated](#what-gets-translated)
 - `--no-name-pause`: Skip manual name mapping review pause
 - `--no-name-scout`: Skip name extraction (no scout API key required)
 - `--retranslate`: Translate chapters again even if already translated. Earlier
@@ -178,10 +201,10 @@ Download chapters 5-10 only:
 tsundoku --start 5 --end 10 https://ncode.syosetu.com/n1234ab/
 ```
 
-Download without pausing for name review:
+Translate a whole novel at once, without pausing for name review:
 
 ```bash
-tsundoku --no-name-pause https://kakuyomu.jp/works/1234567890
+tsundoku --mode all --no-name-pause https://kakuyomu.jp/works/1234567890
 ```
 
 Re-translate chapters 1-3 with a newly configured model:
@@ -443,8 +466,10 @@ scouting is not implemented yet.
 
 1. **Download**: Scrapes the novel chapters from the source website
 2. **Name Scout**: Extracts character names using LLM and builds a mapping
-3. **Review** (optional): Pause to let you manually review/edit name mappings
+3. **Review** (optional; not with just-in-time translation): Pause to let you manually review/edit name mappings
 4. **Translate**: Applies name mappings and translates content using LLM
+
+   With just-in-time translation, steps 2 and 4 cover one chapter at a time, as you read
 5. **Save**: Stores chapters and translations in the library, and as text files
 
 ### Resume Capability

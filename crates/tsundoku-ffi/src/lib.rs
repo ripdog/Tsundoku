@@ -224,6 +224,12 @@ impl Tsundoku {
         ))
     }
 
+    /// Tells the app that the reader opened a chapter, which may start translating the
+    /// next one. The value is whether it did.
+    pub fn chapter_opened(&self, key: String, number: u32) -> String {
+        respond(self.app.chapter_opened(&key, number))
+    }
+
     /// Records the reading position.
     pub fn save_position(
         &self,
@@ -281,7 +287,7 @@ impl Tsundoku {
         respond(Ok(self.app.jobs()))
     }
 
-    /// Adds a job, described as JSON (`url`, `start`, `end`, `scout`, `review`, …).
+    /// Adds a job, described as JSON (`url`, `start`, `end`, `mode`, `scout`, `review`, …).
     pub fn enqueue(&self, request: String) -> String {
         respond((|| {
             let request: views::JobRequest =

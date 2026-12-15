@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
+use tsundoku_core::config::TranslationMode;
 use tsundoku_core::job::review::{ReviewFile, ReviewName};
 use tsundoku_core::job::status::JobStatus;
 use tsundoku_core::llm::ProblemKind;
@@ -221,6 +222,8 @@ pub struct ReaderView {
     pub paragraphs: Vec<ParagraphView>,
     /// Every translation of the chapter.
     pub translations: Vec<TranslationOption>,
+    /// It has no translation yet, but a job that makes one is running or waiting.
+    pub translation_coming: bool,
     /// Previous chapter with text.
     pub previous: Option<u32>,
     /// Next chapter with text.
@@ -229,6 +232,25 @@ pub struct ReaderView {
     pub resume_row: Option<u32>,
     /// How far through that row.
     pub resume_fraction: f32,
+}
+
+/// The chapter to translate now that chapter `number` is being read, with the novel's
+/// URL: the next one, if this one is translated and that one is not.
+pub fn next_to_translate(
+    library: &Library,
+    key: &NovelKey,
+    number: u32,
+) -> Result<Option<(String, u32)>> {
+    let chapters = library.chapters(key)?;
+    let reading_last_translated = chapters
+        .iter()
+        .any(|chapter| chapter.number == number && chapter.translations > 0);
+    let next = chapters
+        .iter()
+        .find(|chapter| chapter.number > number)
+        .filter(|chapter| reading_last_translated && chapter.translations == 0);
+    let url = library.novel(key)?.and_then(|novel| novel.source_url);
+    Ok(url.zip(next.map(|chapter| chapter.number)))
 }
 
 /// Loads a chapter for reading. `translation` picks a translation other than
@@ -307,6 +329,8 @@ pub fn reader(
         translated_title: shown.as_ref().map(|t| t.summary.title.clone()),
         paragraphs,
         translations,
+        // The library doesn't know about jobs; the caller does.
+        translation_coming: false,
         previous,
         next,
         resume_row,
@@ -550,10 +574,13 @@ pub struct JobRequest {
     /// Last chapter, if limited.
     #[serde(default)]
     pub end: Option<u32>,
+    /// Which chapters to translate (default: see [`TranslationMode::for_job`]).
+    #[serde(default)]
+    pub mode: Option<TranslationMode>,
     /// Look for character names first.
     #[serde(default = "yes")]
     pub scout: bool,
-    /// Stop for a name review after scouting.
+    /// Stop for a name review after scouting (never with [`TranslationMode::Jit`]).
     #[serde(default = "yes")]
     pub review: bool,
     /// Translate chapters again even if already translated.
@@ -569,8 +596,8 @@ fn yes() -> bool {
 }
 
 impl JobRequest {
-    /// The job this asks for.
-    pub fn spec(&self) -> Result<tsundoku_core::JobSpec> {
+    /// The job this asks for, with the `configured` mode where it doesn't choose one.
+    pub fn spec(&self, configured: TranslationMode) -> Result<tsundoku_core::JobSpec> {
         let url = self.url.trim();
         if url.is_empty() {
             return Err(anyhow!("Enter the novel's URL"));
@@ -583,8 +610,9 @@ impl JobRequest {
         let mut spec = tsundoku_core::JobSpec::new(url);
         spec.start = self.start.filter(|n| *n > 0);
         spec.end = self.end.filter(|n| *n > 0);
+        spec.mode = TranslationMode::for_job(self.mode, configured, spec.end, self.retranslate);
         spec.scout.enabled = self.scout;
-        spec.scout.review = self.scout && self.review;
+        spec.scout.review = self.scout && self.review && spec.mode != TranslationMode::Jit;
         spec.scout.limit = self.scout_limit.filter(|n| *n > 0);
         spec.retranslate = self.retranslate;
         Ok(spec)
@@ -862,22 +890,66 @@ mod tests {
     fn job_requests_validate_and_build_specs() {
         let request: JobRequest =
             serde_json::from_str(r#"{"url": " https://x ", "end": 5, "scout": false}"#).unwrap();
-        let spec = request.spec().unwrap();
+        let spec = request.spec(TranslationMode::Jit).unwrap();
         assert_eq!(spec.url, "https://x");
+        assert_eq!(spec.mode, TranslationMode::All, "a last chapter was named");
         assert_eq!(spec.end, Some(5));
         assert!(!spec.scout.enabled && !spec.scout.review);
 
         let backwards: JobRequest =
             serde_json::from_str(r#"{"url": "https://x", "start": 5, "end": 2}"#).unwrap();
-        assert!(backwards.spec().is_err());
+        assert!(backwards.spec(TranslationMode::All).is_err());
         let empty: JobRequest = serde_json::from_str(r#"{"url": ""}"#).unwrap();
-        assert!(empty.spec().is_err());
+        assert!(empty.spec(TranslationMode::All).is_err());
 
         let limited: JobRequest =
             serde_json::from_str(r#"{"url": "https://x", "scout_limit": 20}"#).unwrap();
-        let spec = limited.spec().unwrap();
+        let spec = limited.spec(TranslationMode::All).unwrap();
         assert!(spec.scout.enabled && spec.scout.review);
         assert_eq!(spec.scout.limit, Some(20));
+
+        // Just in time: scouted, but never reviewed. A request can still ask for everything.
+        let plain: JobRequest = serde_json::from_str(r#"{"url": "https://x"}"#).unwrap();
+        let spec = plain.spec(TranslationMode::Jit).unwrap();
+        assert_eq!(spec.mode, TranslationMode::Jit);
+        assert!(spec.scout.enabled && !spec.scout.review);
+        let all: JobRequest =
+            serde_json::from_str(r#"{"url": "https://x", "mode": "all"}"#).unwrap();
+        let spec = all.spec(TranslationMode::Jit).unwrap();
+        assert_eq!(spec.mode, TranslationMode::All);
+        assert!(spec.scout.review);
+    }
+
+    #[test]
+    fn reading_the_last_translated_chapter_calls_for_the_next() {
+        let (mut library, _, _) = library();
+        let next = |library: &Library, number| next_to_translate(library, &key(), number).unwrap();
+        // Chapter 1 is translated and chapter 2 is not.
+        assert_eq!(next(&library, 1), Some(("https://x".to_string(), 2)));
+        // An untranslated chapter calls for nothing, nor does one the library lacks.
+        library
+            .add_source_chapter(&key(), 3, "第三話", None, "終")
+            .unwrap();
+        assert_eq!(next(&library, 2), None);
+        assert_eq!(next(&library, 9), None);
+
+        let source = library.source_chapter(&key(), 2).unwrap().unwrap().revision;
+        library
+            .add_translation(NewTranslation {
+                novel: key(),
+                number: 2,
+                source,
+                title: "Two".to_string(),
+                paragraphs: vec!["Next".to_string()],
+                alignment: Vec::new(),
+                model: "m".to_string(),
+                prompt_hash: String::new(),
+                paragraph_markers: true,
+            })
+            .unwrap();
+        // Rereading an earlier chapter does not run ahead; the last one does.
+        assert_eq!(next(&library, 1), None);
+        assert_eq!(next(&library, 2), Some(("https://x".to_string(), 3)));
     }
 
     #[test]

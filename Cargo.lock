@@ -3836,6 +3836,7 @@ dependencies = [
  "tsundoku-app",
  "tsundoku-core",
  "tsundoku-relay",
+ "tsundoku-store",
  "tsundoku-sync",
  "uniffi",
  "zeroize",

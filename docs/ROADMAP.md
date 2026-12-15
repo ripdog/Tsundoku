@@ -210,6 +210,12 @@ Known limitations, accepted for v1:
 - Jobs go through `tsundoku_core::queue::JobQueue`: one job runs at a time, and the queue
   is saved to `queue.json` beside the library, so it survives restarts (a running job
   starts again; a paused one comes back on hold). The queue is device-local and never syncs.
+- Just-in-time translation (`translation.mode = "jit"`, the default, shared by sync): a job
+  downloads every chapter but scouts and translates only the first, with no name review.
+  The readers report each chapter they open (`App::chapter_opened`); if it is translated and
+  the next is not, a job for that one chapter is queued, unless an unfinished job covers it
+  or the user cancelled it. A reader on an untranslated chapter watches the queue and shows
+  the translation when it arrives.
 - The reader scrolls (no paged mode yet). Flipping languages maps the top visible row
   through the translation's alignment; the position saved is in source-paragraph
   coordinates, so it carries across translations and devices. Each paragraph can show its

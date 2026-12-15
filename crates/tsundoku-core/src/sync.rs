@@ -19,6 +19,7 @@ pub const SHARED_SETTINGS: &[&str] = &[
     "api.base_url",
     "api.model",
     "scout_api",
+    "translation.mode",
     "translation.chunk_size_chars",
     "translation.retries",
     "translation.delay_between_requests_sec",

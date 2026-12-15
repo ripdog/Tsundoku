@@ -18,6 +18,8 @@ Kirigami.ScrollablePage {
     /// Showing the original instead of the translation.
     property bool original: false
     property var view: null
+    /// The chapter has no translation yet, but a job is on its way to it.
+    property bool translationComing: false
 
     readonly property bool hasTranslation: view !== null && view.paragraphs.length > 0
     readonly property bool showingOriginal: original || !hasTranslation
@@ -75,13 +77,33 @@ Kirigami.ScrollablePage {
         number = chapter
         view = value
         translationId = value.translation_id || ""
+        translationComing = value.translation_coming
         if (value.resume_row !== null)
             scrollSoon(value.resume_row, value.resume_fraction)
         else
             scrollSoon(0, 0)
         // So the scrolling keys work at once, whatever was clicked to get here.
         list.forceActiveFocus()
+        // Reading the last translated chapter may start translating the next.
+        applicationWindow().unwrap(Backend.chapterOpened(novelKey, chapter))
     }
+
+    /// Shows the translation of an untranslated chapter once a job has made it.
+    function checkForTranslation() {
+        if (view === null || hasTranslation || !isCurrentPage)
+            return
+        const response = JSON.parse(Backend.reader(novelKey, number, "", original))
+        if (!response.ok)
+            return
+        if (response.value.paragraphs.length > 0) {
+            // Loading returns to the place saved here, in the translation.
+            savePosition()
+            load(number, "")
+        } else {
+            translationComing = response.value.translation_coming
+        }
+    }
+    onIsCurrentPageChanged: checkForTranslation()
 
     function goTo(chapter) {
         if (chapter === null || chapter === undefined)
@@ -219,6 +241,19 @@ Kirigami.ScrollablePage {
         onTriggered: page.savePosition()
     }
 
+    Timer {
+        id: translationTimer
+        interval: 1000
+        onTriggered: page.checkForTranslation()
+    }
+
+    Connections {
+        target: Backend
+        enabled: page.view !== null && !page.hasTranslation
+        function onQueueChanged() { if (!translationTimer.running) translationTimer.start() }
+        function onLibraryChanged() { if (!translationTimer.running) translationTimer.start() }
+    }
+
     actions: [
         Kirigami.Action {
             text: "Previous"
@@ -331,17 +366,29 @@ Kirigami.ScrollablePage {
             width: list.width
             spacing: Kirigami.Units.smallSpacing
 
+            // The header lies above row 0, at negative positions, and grows upwards as
+            // the message below opens; a view at the top goes along to keep it in sight.
+            property real lastHeight: 0
+            onHeightChanged: {
+                if (Math.abs(list.contentY + lastHeight) < 2)
+                    Qt.callLater(list.positionViewAtBeginning)
+                lastHeight = height
+            }
+
             Kirigami.InlineMessage {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.preferredWidth: list.columnWidth
                 Layout.topMargin: Kirigami.Units.largeSpacing
                 visible: page.view !== null && !page.hasTranslation
                 type: Kirigami.MessageType.Information
-                text: "This chapter is not translated yet."
+                text: page.translationComing
+                      ? "This chapter is being translated. The translation will appear here when it is ready."
+                      : "This chapter is not translated yet."
                 actions: [
                     Kirigami.Action {
                         text: "Translate"
                         icon.name: "languages"
+                        visible: !page.translationComing
                         enabled: page.view !== null && !!page.view.novel_url
                         onTriggered: page.enqueueChapter(false)
                     }

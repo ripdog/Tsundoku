@@ -55,6 +55,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 /** Asks for permission to show job notifications, once, when the first job is added. */
 @Composable
@@ -70,6 +72,7 @@ private fun rememberNotificationAsk(): () -> Unit {
 
 @Composable
 fun AddJobDialog(
+    backend: Backend,
     initialUrl: String,
     onDismiss: () -> Unit,
     onAdd: (JobRequest) -> Unit,
@@ -86,7 +89,14 @@ fun AddJobDialog(
     var scoutLimit by remember { mutableStateOf("") }
     var review by remember { mutableStateOf(true) }
     var retranslate by remember { mutableStateOf(initialRetranslate) }
+    var translateAll by remember { mutableStateOf(false) }
     val askNotifications = rememberNotificationAsk()
+    // By default, jobs translate the first chapter, and the rest as they are read.
+    val settings = rememberLoader(backend) { raw { settings() }.jsonObject }
+    val jitDefault = (settings.value?.get("config").at(TRANSLATION_MODE) as? JsonPrimitive)?.content == "jit"
+    // Naming a last chapter, or translating again, means translating all of them.
+    val mustTranslateAll = end.isNotEmpty() || retranslate
+    val jit = jitDefault && !mustTranslateAll && !translateAll
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -121,7 +131,7 @@ fun AddJobDialog(
                     )
                 }
                 Toggle("Find character names", scout) { scout = it }
-                if (scout) {
+                if (scout && !jit) {
                     OutlinedTextField(
                         value = scoutLimit,
                         onValueChange = { scoutLimit = it.filter(Char::isDigit) },
@@ -132,8 +142,20 @@ fun AddJobDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Toggle("Review names before translating", review && scout, enabled = scout) { review = it }
+                if (!jit) {
+                    Toggle("Review names before translating", review && scout, enabled = scout) { review = it }
+                }
                 Toggle("Translate again (keeps earlier translations)", retranslate) { retranslate = it }
+                if (jitDefault && !mustTranslateAll) {
+                    Toggle("Translate every chapter now", translateAll) { translateAll = it }
+                }
+                if (jit) {
+                    Text(
+                        "Downloads every chapter and translates the first. Each further chapter is translated as you read.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -146,10 +168,12 @@ fun AddJobDialog(
                             url = url.trim(),
                             start = start.toIntOrNull(),
                             end = end.toIntOrNull(),
+                            // Until the settings have loaded, let the app decide.
+                            mode = settings.value?.let { if (jit) "jit" else "all" },
                             scout = scout,
                             review = review && scout,
                             retranslate = retranslate,
-                            scoutLimit = scoutLimit.toIntOrNull()?.takeIf { scout && it > 0 },
+                            scoutLimit = scoutLimit.toIntOrNull()?.takeIf { scout && !jit && it > 0 },
                         ),
                     )
                 },
@@ -239,6 +263,7 @@ fun JobsScreen(backend: Backend, navigator: Navigator) {
     }
     if (adding) {
         AddJobDialog(
+            backend = backend,
             initialUrl = "",
             title = "Add Job",
             onDismiss = { adding = false },

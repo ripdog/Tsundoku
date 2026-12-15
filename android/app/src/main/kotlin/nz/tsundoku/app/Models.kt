@@ -86,6 +86,8 @@ data class ReaderView(
     @SerialName("translated_title") val translatedTitle: String? = null,
     val paragraphs: List<ParagraphView>,
     val translations: List<TranslationOption>,
+    /** No translation yet, but a job that makes one is running or waiting. */
+    @SerialName("translation_coming") val translationComing: Boolean = false,
     val previous: Int? = null,
     val next: Int? = null,
     @SerialName("resume_row") val resumeRow: Int? = null,
@@ -169,6 +171,8 @@ data class JobRequest(
     val url: String,
     val start: Int? = null,
     val end: Int? = null,
+    /** jit or all. */
+    val mode: String? = null,
     val scout: Boolean = true,
     val review: Boolean = true,
     val retranslate: Boolean = false,

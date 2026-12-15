@@ -97,6 +97,12 @@ pub mod qobject {
             fraction: f64,
         ) -> QString;
 
+        /// Tells the app that the reader opened a chapter, which may start
+        /// translating the next one.
+        #[qinvokable]
+        #[cxx_name = "chapterOpened"]
+        fn chapter_opened(self: &Backend, key: &QString, number: i32) -> QString;
+
         /// Records the reading position.
         #[qinvokable]
         #[cxx_name = "savePosition"]
@@ -397,6 +403,12 @@ impl qobject::Backend {
                 row.max(0) as u32,
                 fraction as f32,
             )
+        })())
+    }
+
+    fn chapter_opened(&self, novel: &QString, number: i32) -> QString {
+        respond((|| {
+            running()?.chapter_opened(&novel.to_string(), chapter(number)?)
         })())
     }
 

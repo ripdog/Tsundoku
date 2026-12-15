@@ -1040,3 +1040,159 @@ async fn an_unfinished_review_is_asked_for_again_when_the_job_runs_again() {
         .until(|entries| state(entries, 0) == EntryState::Done)
         .await;
 }
+
+// ----- Just-in-time translation -----
+
+use tsundoku_core::config::TranslationMode;
+
+fn three_chapters() -> FakeScraper {
+    FakeScraper::with_chapters(vec![
+        ("第一章", "太郎は走った。"),
+        ("第二章", "太郎は止まった。"),
+        ("第三章", "太郎は寝た。"),
+    ])
+}
+
+fn jit_spec() -> JobSpec {
+    let mut spec = JobSpec::new(NOVEL_URL);
+    spec.mode = TranslationMode::Jit;
+    spec
+}
+
+/// Chapters with a translation, and chapters scouted for names.
+fn progress(root: &Path) -> (Vec<u32>, Vec<u32>) {
+    let library = open_library(root);
+    let translated = library
+        .chapters(&novel_key())
+        .unwrap()
+        .into_iter()
+        .filter(|chapter| chapter.translations > 0)
+        .map(|chapter| chapter.number)
+        .collect();
+    let scouted = library.scout_coverage(&novel_key()).unwrap();
+    (translated, scouted.into_iter().collect())
+}
+
+#[tokio::test]
+async fn jit_downloads_everything_but_scouts_and_translates_only_the_first_chapter() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scout = scout_api().await;
+    let scraper = three_chapters();
+    let config = config(root.path(), &translator, Some(&scout));
+
+    // The spec still asks for a review; just in time never stops for one.
+    let spec = jit_spec();
+    assert!(spec.scout.review);
+    let (handle, mut events) = start(root.path(), config.clone(), &scraper, spec);
+    let events = tokio::time::timeout(Duration::from_secs(10), drain(&mut events))
+        .await
+        .expect("the job must not wait for a name review");
+    let outcome = handle.wait().await.unwrap();
+
+    assert_eq!(
+        (outcome.chapters_downloaded, outcome.chapters_translated),
+        (3, 1)
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, JobEvent::NameReviewRequested { .. }))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        JobEvent::ChaptersLeftForLater { chapters } if chapters == &[2, 3]
+    )));
+    assert_eq!(progress(root.path()), (vec![1], vec![1]));
+    let names = open_library(root.path())
+        .name_mapping(&novel_key())
+        .unwrap();
+    assert_eq!(names["太郎"].english, "Taro");
+
+    // Running it again, to get new chapters say, translates nothing more.
+    let (handle, mut events) = start(root.path(), config, &scraper, jit_spec());
+    drain(&mut events).await;
+    assert_eq!(handle.wait().await.unwrap().chapters_translated, 0);
+    assert_eq!(scraper.downloads.load(Ordering::SeqCst), 3);
+    assert_eq!(progress(root.path()), (vec![1], vec![1]));
+}
+
+#[tokio::test]
+async fn the_next_chapter_is_queued_once_and_translated_without_review() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scout = scout_api().await;
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, Some(&scout)),
+        &three_chapters(),
+    );
+    harness.queue.enqueue(jit_spec());
+    // The first job covers chapter 1 and no other.
+    assert!(harness.queue.is_coming(NOVEL_URL, 1));
+    assert!(!harness.queue.is_coming(NOVEL_URL, 2));
+    harness
+        .until(|entries| state(entries, 0) == EntryState::Done)
+        .await;
+
+    let next = || JobSpec::next_chapter(NOVEL_URL, 2);
+    assert!(harness.queue.ensure_chapter(NOVEL_URL, 2, next()));
+    assert!(!harness.queue.ensure_chapter(NOVEL_URL, 2, next()));
+    let entries = harness
+        .until(|entries| state(entries, 1) == EntryState::Done)
+        .await;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].chapters_translated, 1);
+    assert_eq!(progress(root.path()), (vec![1, 2], vec![1, 2]));
+}
+
+#[tokio::test]
+async fn the_next_chapter_is_tried_again_after_failing_but_not_after_a_cancel() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let mut scraper = three_chapters();
+    scraper.fail_chapter = Some(2);
+    let mut harness = QueueHarness::open(
+        root.path(),
+        config(root.path(), &translator, None),
+        &scraper,
+    );
+    let next = || {
+        let mut spec = JobSpec::next_chapter(NOVEL_URL, 2);
+        spec.scout.enabled = false;
+        spec
+    };
+    assert!(harness.queue.ensure_chapter(NOVEL_URL, 2, next()));
+    harness
+        .until(|entries| state(entries, 0) == EntryState::Failed)
+        .await;
+
+    // A failed try runs again in place, rather than piling up.
+    assert!(harness.queue.ensure_chapter(NOVEL_URL, 2, next()));
+    let entries = harness
+        .until(|entries| state(entries, 0) == EntryState::Failed)
+        .await;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(scraper.downloads.load(Ordering::SeqCst), 2);
+
+    // The user put this chapter on hold, then cancelled it: leave it alone both times.
+    let mut third = next();
+    (third.start, third.end) = (Some(3), Some(3));
+    // Nothing is awaited between these, so the queue cannot start the job yet.
+    let id = harness.queue.enqueue(third.clone());
+    harness.queue.pause(id);
+    assert!(!harness.queue.ensure_chapter(NOVEL_URL, 3, third.clone()));
+    assert!(!harness.queue.is_coming(NOVEL_URL, 3));
+    harness.queue.cancel(id);
+    assert!(!harness.queue.ensure_chapter(NOVEL_URL, 3, third));
+    assert_eq!(harness.queue.entries().len(), 2);
+}
+
+#[tokio::test]
+async fn jobs_queued_before_jit_existed_still_translate_everything() {
+    let spec: JobSpec = serde_json::from_str(&format!(r#"{{"url": "{NOVEL_URL}"}}"#)).unwrap();
+    assert_eq!(spec.mode, TranslationMode::All);
+    assert!(spec.may_translate(NOVEL_URL, 40));
+    assert!(spec.may_translate("fake://novel/n1/", 40));
+    assert!(!spec.may_translate("fake://novel/n2", 40));
+}

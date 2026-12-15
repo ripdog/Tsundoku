@@ -6,13 +6,13 @@ mod render;
 mod sync_cli;
 
 use anyhow::{Context, Result};
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
 use console::Console;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use tsundoku_core::config::Config;
+use tsundoku_core::config::{Config, TranslationMode};
 use tsundoku_core::import::{self, ImportEvent, SkipReason};
 use tsundoku_core::job::{self, JobSpec, ScoutOptions};
 use tsundoku_core::progress::Reporter;
@@ -45,6 +45,11 @@ struct Args {
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     end: Option<u32>,
 
+    /// Which chapters to scout and translate (all are downloaded). Defaults to the
+    /// configured `translation.mode`, or to `all` with `--end` or `--retranslate`.
+    #[arg(long, value_enum)]
+    mode: Option<ModeArg>,
+
     /// Skip manual name mapping review pause.
     #[arg(long)]
     no_name_pause: bool,
@@ -73,6 +78,25 @@ struct Args {
     /// Enable debug logging for scrapers.
     #[arg(long)]
     debug: bool,
+}
+
+/// [`TranslationMode`] as a command-line value.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ModeArg {
+    /// Just in time: the first chapter, without a name review. The apps translate
+    /// each further chapter as you read.
+    Jit,
+    /// Every chapter.
+    All,
+}
+
+impl From<ModeArg> for TranslationMode {
+    fn from(mode: ModeArg) -> Self {
+        match mode {
+            ModeArg::Jit => Self::Jit,
+            ModeArg::All => Self::All,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -179,6 +203,12 @@ async fn main() -> Result<()> {
         url: novel_url.to_string(),
         start: args.start,
         end: args.end,
+        mode: TranslationMode::for_job(
+            args.mode.map(Into::into),
+            config.translation.mode,
+            args.end,
+            args.retranslate,
+        ),
         scout: ScoutOptions {
             enabled: !args.no_name_scout,
             limit: args.name_scout_limit,

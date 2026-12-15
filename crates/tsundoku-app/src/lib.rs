@@ -13,8 +13,9 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::PathBuf;
-use tsundoku_core::config::{Config, PromptsConfig};
+use tsundoku_core::config::{Config, PromptsConfig, TranslationMode};
 use tsundoku_core::import::{self, ImportEvent};
+use tsundoku_core::job::JobSpec;
 use tsundoku_core::progress::Reporter;
 use tsundoku_core::queue::{JobQueue, QueueEvent, QueueId, QueueSetup};
 use tsundoku_store::{Library, NovelKey, SharedLibrary, TranslationId};
@@ -203,7 +204,34 @@ impl App {
     ) -> Result<views::ReaderView> {
         let key = views::parse_key(key)?;
         let translation = optional(translation);
-        self.library(|library| views::reader(library, &key, number, translation, original))
+        let mut view =
+            self.library(|library| views::reader(library, &key, number, translation, original))?;
+        view.translation_coming = view.translations.is_empty()
+            && view
+                .novel_url
+                .as_deref()
+                .is_some_and(|url| self.queue.is_coming(url, number));
+        Ok(view)
+    }
+
+    /// Tells the app that the reader opened a chapter. With [`TranslationMode::Jit`],
+    /// opening the last translated chapter starts a job that scouts and translates the
+    /// next one. Returns whether it did.
+    pub fn chapter_opened(&self, key: &str, number: u32) -> Result<bool> {
+        let key = views::parse_key(key)?;
+        let config = Config::load()?;
+        // Without a translation API (a device that only reads, say) the job could only fail.
+        if config.translation.mode != TranslationMode::Jit || !config.api.is_configured() {
+            return Ok(false);
+        }
+        let Some((url, next)) =
+            self.library(|library| views::next_to_translate(library, &key, number))?
+        else {
+            return Ok(false);
+        };
+        let mut spec = JobSpec::next_chapter(url.as_str(), next);
+        spec.scout.enabled = config.scout_api_config().is_ok();
+        Ok(self.queue.ensure_chapter(&url, next, spec))
     }
 
     /// The matching row after flipping languages at `row` (and `fraction` into it).
@@ -283,7 +311,8 @@ impl App {
 
     /// Adds a job; returns its id.
     pub fn enqueue(&self, request: &views::JobRequest) -> Result<u64> {
-        Ok(self.queue.enqueue(request.spec()?).0)
+        let configured = Config::load()?.translation.mode;
+        Ok(self.queue.enqueue(request.spec(configured)?).0)
     }
 
     /// Pauses, resumes, cancels, retries or removes a job.

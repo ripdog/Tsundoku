@@ -11,8 +11,17 @@ Kirigami.Dialog {
     preferredWidth: Kirigami.Units.gridUnit * 28
     standardButtons: Kirigami.Dialog.Cancel
 
+    /// Jobs translate the first chapter, and the rest as they are read, by default.
+    property bool jitDefault: false
+    /// Naming the chapters, or translating them again, means translating all of them.
+    readonly property bool mustTranslateAll: limitRange.checked || retranslate.checked
+    readonly property bool jit: jitDefault && !mustTranslateAll && !translateAll.checked
+
     /// `from` and `to` (when not 0) limit the job to those chapters.
     function open(url, again, from, to) {
+        const settings = applicationWindow().unwrap(Backend.settings())
+        jitDefault = settings !== null && settings.config.translation.mode === "jit"
+        translateAll.checked = false
         urlField.text = url
         limitRange.checked = from > 0
         if (from > 0) {
@@ -30,11 +39,12 @@ Kirigami.Dialog {
     function submit() {
         const request = {
             url: urlField.text,
+            mode: jit ? "jit" : "all",
             scout: scout.checked,
             review: review.checked,
             retranslate: retranslate.checked
         }
-        if (scout.checked && limitScout.checked)
+        if (scout.checked && limitScout.checked && !jit)
             request.scout_limit = scoutLimit.value
         if (limitRange.checked) {
             request.start = start.value
@@ -90,16 +100,18 @@ Kirigami.Dialog {
         }
         Controls.CheckBox {
             id: limitScout
+            visible: !dialog.jit
             enabled: scout.checked
             text: "Only look in the first chapters"
         }
         RowLayout {
-            visible: limitScout.checked && scout.checked
+            visible: limitScout.checked && scout.checked && !dialog.jit
             Controls.Label { text: "Up to chapter" }
             Controls.SpinBox { id: scoutLimit; from: 1; to: 100000; value: 10; editable: true }
         }
         Controls.CheckBox {
             id: review
+            visible: !dialog.jit
             enabled: scout.checked
             text: "Let me check the names before translating"
         }
@@ -107,6 +119,19 @@ Kirigami.Dialog {
             id: retranslate
             Kirigami.FormData.label: "Translation:"
             text: "Translate chapters again even if already translated"
+        }
+        Controls.CheckBox {
+            id: translateAll
+            visible: dialog.jitDefault && !dialog.mustTranslateAll
+            text: "Translate every chapter now"
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            visible: dialog.jit
+            wrapMode: Text.Wrap
+            opacity: 0.7
+            text: "Downloads every chapter and translates the first. "
+                  + "Each further chapter is translated as you read."
         }
     }
 }

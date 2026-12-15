@@ -87,10 +87,43 @@ impl ApiConfig {
     }
 }
 
+/// Which chapters a job scouts and translates. It downloads all of them either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationMode {
+    /// Just in time: only the first chapter, without a name review. Each further
+    /// chapter is translated when the reader opens the one before it.
+    #[default]
+    Jit,
+    /// Every chapter.
+    All,
+}
+
+impl TranslationMode {
+    /// The mode for a new job: the one `chosen` for it, or else the `configured` one.
+    /// Naming a last chapter, or asking to translate again, says which chapters to
+    /// translate, so without a choice such a job translates all of them.
+    pub fn for_job(
+        chosen: Option<Self>,
+        configured: Self,
+        end: Option<u32>,
+        retranslate: bool,
+    ) -> Self {
+        chosen.unwrap_or(if end.is_some() || retranslate {
+            Self::All
+        } else {
+            configured
+        })
+    }
+}
+
 /// Translation behavior configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranslationConfig {
+    /// Which chapters jobs translate, unless the job says otherwise.
+    pub mode: TranslationMode,
+
     /// Maximum characters per translation chunk.
     pub chunk_size_chars: usize,
 
@@ -115,6 +148,7 @@ pub struct TranslationConfig {
 impl Default for TranslationConfig {
     fn default() -> Self {
         Self {
+            mode: TranslationMode::default(),
             chunk_size_chars: 4000,
             retries: 3,
             delay_between_requests_sec: 1.0,
@@ -465,6 +499,22 @@ mod tests {
         assert!(korean.name_scout.contains("말포이 = Malfoy"));
         assert!(!korean.name_scout.contains("romaji"));
         assert!(korean.name_scout.contains("family|given|unknown"));
+    }
+
+    #[test]
+    fn jit_is_the_default_unless_a_job_says_what_to_translate() {
+        use TranslationMode::{All, Jit};
+        // Config files from before the setting existed get it too.
+        let old: Config = toml::from_str("[translation]\nworkers = 2\n").unwrap();
+        assert_eq!(old.translation.mode, Jit);
+        let all: Config = toml::from_str("[translation]\nmode = \"all\"\n").unwrap();
+        assert_eq!(all.translation.mode, All);
+
+        assert_eq!(TranslationMode::for_job(None, Jit, None, false), Jit);
+        assert_eq!(TranslationMode::for_job(None, All, None, false), All);
+        assert_eq!(TranslationMode::for_job(None, Jit, Some(5), false), All);
+        assert_eq!(TranslationMode::for_job(None, Jit, None, true), All);
+        assert_eq!(TranslationMode::for_job(Some(Jit), All, Some(5), true), Jit);
     }
 
     #[test]

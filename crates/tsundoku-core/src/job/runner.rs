@@ -5,7 +5,7 @@ use super::gate::Gate;
 use super::output;
 use super::review::ReviewFile;
 use super::{JobError, JobOutcome, JobSpec};
-use crate::config::Config;
+use crate::config::{Config, TranslationMode};
 use crate::name_mapping::{NameEntry, apply_names, is_acceptable};
 use crate::name_scout::{
     NameScout, NameScoutEvent, NameScoutProgress, ScoutProgressInfo, build_chapter_payload,
@@ -412,19 +412,43 @@ async fn run_pipeline(
     // Review when this run found names, or when an earlier run stopped for a review
     // that was never finished (the app was closed, or the job cancelled and run again):
     // its chapters count as scouted now, but nobody has checked their names.
-    let scouted = scout_names(ctx, &downloaded).await?;
-    if ctx.spec.scout.review && (scouted || review_pending(ctx).await?) {
+    let targets = chapters_to_translate(ctx, &downloaded).await?;
+    let scouted = scout_names(ctx, &downloaded, &targets).await?;
+    let review_allowed = ctx.spec.scout.review && ctx.spec.mode != TranslationMode::Jit;
+    if review_allowed && (scouted || review_pending(ctx).await?) {
         review_names(ctx, review).await?;
     }
 
     ctx.emit(JobEvent::PhaseStarted(JobPhase::Translating));
-    let chapters_translated = translate_chapters(ctx, mirror.as_ref(), &downloaded).await?;
+    let chapters_translated =
+        translate_chapters(ctx, mirror.as_ref(), &downloaded, &targets).await?;
 
     Ok(JobOutcome {
         story_dir,
         chapters_downloaded: downloaded.len(),
         chapters_translated,
     })
+}
+
+/// The chapters this job scouts and translates. A just-in-time job starts a story off:
+/// it takes the first chapter, or none if the reader already has one to read.
+async fn chapters_to_translate(
+    ctx: &Ctx<'_>,
+    downloaded: &[Chapter],
+) -> Result<BTreeSet<u32>, JobError> {
+    let numbers: BTreeSet<u32> = downloaded.iter().map(|chapter| chapter.number).collect();
+    if ctx.spec.mode == TranslationMode::All {
+        return Ok(numbers);
+    }
+    let key = ctx.key.clone();
+    let stored = ctx.library(move |library| library.chapters(&key)).await?;
+    let started = stored
+        .iter()
+        .any(|chapter| chapter.translations > 0 && numbers.contains(&chapter.number));
+    if started && !ctx.spec.retranslate {
+        return Ok(BTreeSet::new());
+    }
+    Ok(numbers.into_iter().take(1).collect())
 }
 
 /// The novel's English title, translating it the first time.
@@ -576,11 +600,19 @@ impl WorkerPool {
     }
 }
 
-/// Scouts chapters not yet scouted, recording their names as votes.
+/// Scouts the `targets` not yet scouted, recording their names as votes.
 /// Returns whether any chapter was scouted.
-async fn scout_names(ctx: &Ctx<'_>, chapters: &[Chapter]) -> Result<bool, JobError> {
+async fn scout_names(
+    ctx: &Ctx<'_>,
+    chapters: &[Chapter],
+    targets: &BTreeSet<u32>,
+) -> Result<bool, JobError> {
     if !ctx.spec.scout.enabled {
         ctx.emit(JobEvent::ScoutSkipped(ScoutSkipReason::Disabled));
+        return Ok(false);
+    }
+
+    if targets.is_empty() {
         return Ok(false);
     }
 
@@ -592,6 +624,7 @@ async fn scout_names(ctx: &Ctx<'_>, chapters: &[Chapter]) -> Result<bool, JobErr
     let limit = ctx.spec.scout.limit;
     let uncovered: Vec<&Chapter> = chapters
         .iter()
+        .filter(|chapter| targets.contains(&chapter.number))
         .filter(|chapter| limit.is_none_or(|limit| chapter.number <= limit))
         .filter(|chapter| !covered.contains(&chapter.number))
         .collect();
@@ -763,12 +796,14 @@ fn translation_reporter(ctx: &Ctx<'_>) -> Reporter<TranslationEvent> {
     Reporter::new(move |event| events.report(JobEvent::Translation(event)))
 }
 
-/// Translates chapters without a translation (all of them when re-translating),
-/// saving each to the library. Returns how many were translated.
+/// Translates the `targets` without a translation (all of them when re-translating),
+/// saving each to the library. Returns how many were translated. Text files missing
+/// for any of the `chapters` are written again.
 async fn translate_chapters(
     ctx: &Ctx<'_>,
     mirror: Option<&Mirror>,
     chapters: &[Chapter],
+    targets: &BTreeSet<u32>,
 ) -> Result<usize, JobError> {
     let key = ctx.key.clone();
     let names = ctx
@@ -785,8 +820,10 @@ async fn translate_chapters(
 
     let mut pending = Vec::new();
     let mut already_translated = Vec::new();
+    let mut left_for_later = Vec::new();
     for chapter in chapters {
-        if !ctx.spec.retranslate {
+        let target = targets.contains(&chapter.number);
+        if !target || !ctx.spec.retranslate {
             let key = ctx.key.clone();
             let number = chapter.number;
             let current = ctx
@@ -808,6 +845,10 @@ async fn translate_chapters(
                 continue;
             }
         }
+        if !target {
+            left_for_later.push(chapter.number);
+            continue;
+        }
         pending.push(PendingTranslation {
             number: chapter.number,
             title: chapter.title.clone(),
@@ -825,6 +866,11 @@ async fn translate_chapters(
     if !already_translated.is_empty() {
         ctx.emit(JobEvent::ChaptersAlreadyTranslated {
             chapters: already_translated,
+        });
+    }
+    if !left_for_later.is_empty() {
+        ctx.emit(JobEvent::ChaptersLeftForLater {
+            chapters: left_for_later,
         });
     }
     if pending.is_empty() {

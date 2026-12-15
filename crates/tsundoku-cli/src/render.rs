@@ -82,7 +82,9 @@ impl Renderer {
                 self.console.success(&format!("Using {} scraper", name));
                 self.console.step("Fetching novel information...");
             }
-            JobEvent::NovelFound { title, novel_id } => {
+            JobEvent::NovelFound {
+                title, novel_id, ..
+            } => {
                 self.console.success(&format!("Found: {}", title));
                 self.console.info(&format!("Novel ID: {}", novel_id));
                 self.console.step("Fetching chapter list...");
@@ -229,6 +231,18 @@ impl Renderer {
                     self.console.info(&format!(
                         "Chapters {} already translated, skipping",
                         format_chapter_ranges(&chapters)
+                    ));
+                }
+            }
+            JobEvent::ChaptersLeftForLater { chapters } => {
+                self.console.info(&format!(
+                    "Chapters {} are left for later: the apps translate each as you read",
+                    format_chapter_ranges(&chapters)
+                ));
+                if let Some(next) = chapters.first() {
+                    self.console.info(&format!(
+                        "To translate the next one now, add --start {next} --end {next}; \
+                         for all of them, --mode all"
                     ));
                 }
             }

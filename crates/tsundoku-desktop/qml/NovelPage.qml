@@ -43,7 +43,7 @@ Kirigami.ScrollablePage {
             text: "Get New Chapters"
             icon.name: "download"
             enabled: page.novel !== null && !!page.novel.source_url
-            tooltip: enabled ? "Download and translate chapters not yet in the library"
+            tooltip: enabled ? "Download chapters not yet in the library"
                              : "Run a job from the novel's URL once to record where it comes from"
             onTriggered: applicationWindow().getNewChapters(page.novel.source_url)
         },

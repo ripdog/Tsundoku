@@ -195,6 +195,26 @@ Kirigami.ScrollablePage {
                 Kirigami.FormData.isSection: true
                 Kirigami.FormData.label: "Translating"
             }
+            Controls.ComboBox {
+                Kirigami.FormData.label: "Chapters:"
+                Layout.fillWidth: true
+                model: [
+                    { value: "jit", text: "Translate each chapter as I get to it" },
+                    { value: "all", text: "Translate every chapter at once" }
+                ]
+                textRole: "text"
+                valueRole: "value"
+                currentIndex: page.config && page.config.translation.mode === "all" ? 1 : 0
+                onActivated: page.set("translation.mode", currentValue)
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                text: "As you get to them: opening the last translated chapter of any novel starts on "
+                      + "the next one, without stopping for a name review. Every chapter is downloaded either way."
+            }
             Controls.SpinBox {
                 Kirigami.FormData.label: "Chapters at once:"
                 from: 1

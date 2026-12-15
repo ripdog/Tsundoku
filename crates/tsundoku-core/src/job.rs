@@ -37,7 +37,7 @@ pub mod status;
 pub use error::JobError;
 pub use events::{JobEvent, JobPhase, ScoutSkipReason};
 
-use crate::config::Config;
+use crate::config::{Config, TranslationMode};
 use crate::scrapers::ScraperRegistry;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, watch};
@@ -54,6 +54,8 @@ pub struct JobSpec {
     pub start: Option<u32>,
     /// Last chapter to process (1-based, inclusive). Defaults to the last chapter.
     pub end: Option<u32>,
+    /// Which of those chapters to scout and translate; all are downloaded.
+    pub mode: TranslationMode,
     /// Name scouting behaviour.
     pub scout: ScoutOptions,
     /// Translate chapters again even if they already have a translation. The
@@ -62,15 +64,35 @@ pub struct JobSpec {
 }
 
 impl JobSpec {
-    /// Creates a spec for the whole novel, with name scouting and review enabled.
+    /// Creates a spec that translates the whole novel, with name scouting and review enabled.
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             url: url.into(),
             start: None,
             end: None,
+            mode: TranslationMode::All,
             scout: ScoutOptions::default(),
             retranslate: false,
         }
+    }
+
+    /// A spec for one chapter the reader is about to need: no name review.
+    pub fn next_chapter(url: impl Into<String>, number: u32) -> Self {
+        let mut spec = Self::new(url);
+        spec.start = Some(number);
+        spec.end = Some(number);
+        spec.scout.review = false;
+        spec
+    }
+
+    /// Whether this job is for the novel at `url` and may translate chapter `number`.
+    pub fn may_translate(&self, url: &str, number: u32) -> bool {
+        let start = self.start.unwrap_or(1);
+        self.url.trim_end_matches('/') == url.trim_end_matches('/')
+            && match self.mode {
+                TranslationMode::Jit => number == start,
+                TranslationMode::All => number >= start && self.end.is_none_or(|end| number <= end),
+            }
     }
 }
 
@@ -83,6 +105,7 @@ pub struct ScoutOptions {
     /// Only scout chapters up to and including this number.
     pub limit: Option<u32>,
     /// Whether to wait for a name review after scouting found new chapters.
+    /// [`TranslationMode::Jit`] jobs never do.
     pub review: bool,
 }
 

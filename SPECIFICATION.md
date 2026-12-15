@@ -789,6 +789,7 @@ for ch in missing_chapters {
 **Options**:
 - `--start N`: Start downloading from chapter N (1-based, integer >= 1)
 - `--end N`: Stop downloading at chapter N (1-based, inclusive, integer >= 1)
+- `--mode jit|all`: Scout and translate only the first chapter, without a name review, or every chapter
 - `--no-name-pause`: Skip manual name mapping review pause
 
 **Validation**:

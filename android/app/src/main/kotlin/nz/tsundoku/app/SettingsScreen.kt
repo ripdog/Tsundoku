@@ -54,7 +54,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /** A config field the settings page edits. */
-private enum class Kind { Text, Secret, Whole, Decimal, Flag, Prompt }
+private enum class Kind { Text, Secret, Whole, Decimal, Flag, Mode, Prompt }
 
 private data class Field(val path: String, val label: String, val kind: Kind)
 
@@ -68,7 +68,11 @@ private val scoutFields = listOf(
     Field("scout_api.model", "Name scout model", Kind.Text),
     Field("scout_api.key", "Name scout API key", Kind.Secret),
 )
+/** Which chapters jobs translate: `jit` or `all`. */
+const val TRANSLATION_MODE = "translation.mode"
+
 private val translationFields = listOf(
+    Field(TRANSLATION_MODE, "Translate each chapter as I get to it", Kind.Mode),
     Field("translation.chunk_size_chars", "Chunk size (characters)", Kind.Whole),
     Field("translation.retries", "Retries", Kind.Whole),
     Field("translation.delay_between_requests_sec", "Delay between requests (seconds)", Kind.Decimal),
@@ -88,7 +92,7 @@ private val deviceFields = listOf(
     Field("name_scout.workers", "Name scout workers", Kind.Whole),
 )
 
-private fun JsonElement?.at(path: String): JsonElement? =
+internal fun JsonElement?.at(path: String): JsonElement? =
     path.split('.').fold(this) { node, part -> (node as? JsonObject)?.get(part) }
 
 private fun JsonObject.with(path: List<String>, value: JsonElement): JsonObject {
@@ -138,7 +142,7 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
         for (field in fields) {
             val text = values[field.path].orEmpty().trim()
             val value: JsonElement = when (field.kind) {
-                Kind.Text, Kind.Secret -> JsonPrimitive(text)
+                Kind.Text, Kind.Secret, Kind.Mode -> JsonPrimitive(text)
                 Kind.Prompt -> JsonPrimitive(text.ifEmpty { return complain("${field.label}: the prompt is empty") })
                 Kind.Whole -> JsonPrimitive(text.toLongOrNull() ?: return complain("${field.label}: enter a whole number"))
                 Kind.Decimal -> JsonPrimitive(text.toDoubleOrNull() ?: return complain("${field.label}: enter a number"))
@@ -179,7 +183,11 @@ fun SettingsScreen(backend: Backend, navigator: Navigator) {
                 Toggle("Separate API for finding names", separateScout) { separateScout = it; dirty = true }
                 if (separateScout) scoutFields.forEach { FieldInput(it, values) { dirty = true } }
 
-                Heading("Translation", "Shared with your other devices.")
+                Heading(
+                    "Translation",
+                    "Shared with your other devices. When chapters are translated as you get to them, opening " +
+                        "the last translated chapter starts on the next one, without a name review.",
+                )
                 translationFields.forEach { FieldInput(it, values) { dirty = true } }
 
                 Heading(
@@ -235,6 +243,10 @@ private fun FieldInput(field: Field, values: MutableMap<String, String>, onChang
     val value = values[field.path].orEmpty()
     if (field.kind == Kind.Flag) {
         Toggle(field.label, value == "true") { values[field.path] = it.toString(); onChange() }
+        return
+    }
+    if (field.kind == Kind.Mode) {
+        Toggle(field.label, value == "jit") { values[field.path] = if (it) "jit" else "all"; onChange() }
         return
     }
     OutlinedTextField(

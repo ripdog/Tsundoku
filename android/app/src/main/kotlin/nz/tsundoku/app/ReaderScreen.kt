@@ -81,6 +81,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.sample
 
 /** Reader preferences: per device, like the desktop's. */
 private class ReaderPrefs(context: Context) {
@@ -229,7 +231,9 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
     var expanded by remember(number) { mutableStateOf(setOf<Int>()) }
     var menu by remember { mutableStateOf(false) }
     var translationsMenu by remember { mutableStateOf(false) }
-    var positioned by remember(key, number) { mutableStateOf(false) }
+    val untranslated = view != null && view.paragraphs.isEmpty()
+    // Also found again when a translation arrives, which changes the rows.
+    var positioned by remember(key, number, untranslated) { mutableStateOf(false) }
     // The top bar scrolls away while reading down and back in after a deliberate scroll up;
     // each chapter opens with it showing.
     val revealAfter = with(LocalDensity.current) { REVEAL_AFTER.toPx() }
@@ -254,6 +258,20 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
         } else {
             systemBars?.show(WindowInsetsCompat.Type.statusBars())
         }
+    }
+
+    // Reading the last translated chapter may start translating the next one.
+    LaunchedEffect(view?.translationId) {
+        if (view?.translationId == null) return@LaunchedEffect
+        runCatching { backend.perform { chapterOpened(key, number.toUInt()) } }
+    }
+    // Show the translation of an untranslated chapter once a job has made it.
+    LaunchedEffect(chapter, untranslated) {
+        if (!untranslated) return@LaunchedEffect
+        backend.events
+            .filter { it == Change.Queue || it == Change.Library }
+            .sample(1000)
+            .collect { chapter.reload() }
     }
 
     // Go back to where the reader was, once per chapter.
@@ -381,12 +399,26 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                // One item, so that a paragraph's row is always its index less one.
                 item {
-                    Text(
-                        if (original) chapterView.title else chapterView.translatedTitle ?: chapterView.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 16.dp),
-                    )
+                    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 16.dp)) {
+                        if (chapterView.paragraphs.isEmpty()) {
+                            Text(
+                                if (chapterView.translationComing) {
+                                    "This chapter is being translated. The translation will appear here when it is ready."
+                                } else {
+                                    "This chapter is not translated yet."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 16.dp),
+                            )
+                        }
+                        Text(
+                            if (original) chapterView.title else chapterView.translatedTitle ?: chapterView.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                    }
                 }
                 if (original) {
                     itemsIndexed(chapterView.original) { _, line ->

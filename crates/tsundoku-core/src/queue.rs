@@ -95,6 +95,16 @@ pub struct QueueEntry {
     pub status: JobStatus,
 }
 
+impl QueueEntry {
+    /// Puts a finished entry back in line.
+    fn restart(&mut self) {
+        self.state = EntryState::Waiting;
+        self.error = None;
+        self.problems.clear();
+        self.status = JobStatus::default();
+    }
+}
+
 /// Something changed in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -190,6 +200,25 @@ struct Data {
 }
 
 impl Data {
+    /// Adds a waiting entry at the end.
+    fn push(&mut self, spec: JobSpec) -> QueueId {
+        self.next_id += 1;
+        let id = QueueId(self.next_id);
+        self.entries.push(QueueEntry {
+            id,
+            spec,
+            state: EntryState::Waiting,
+            title: None,
+            translated_title: None,
+            problems: BTreeMap::new(),
+            error: None,
+            chapters_downloaded: 0,
+            chapters_translated: 0,
+            status: JobStatus::default(),
+        });
+        id
+    }
+
     fn entry(&mut self, id: QueueId) -> Option<&mut QueueEntry> {
         self.entries.iter_mut().find(|entry| entry.id == id)
     }
@@ -245,25 +274,56 @@ impl JobQueue {
 
     /// Adds a job to the end of the queue.
     pub fn enqueue(&self, spec: JobSpec) -> QueueId {
-        let id = self.shared.change(|data| {
-            data.next_id += 1;
-            let id = QueueId(data.next_id);
-            data.entries.push(QueueEntry {
-                id,
-                spec,
-                state: EntryState::Waiting,
-                title: None,
-                translated_title: None,
-                problems: BTreeMap::new(),
-                error: None,
-                chapters_downloaded: 0,
-                chapters_translated: 0,
-                status: JobStatus::default(),
-            });
-            id
-        });
+        let id = self.shared.change(|data| data.push(spec));
         self.shared.wake.notify_one();
         id
+    }
+
+    /// Makes sure chapter `number` of the novel at `url` gets translated for the
+    /// reader. Adds a job with `spec` unless an unfinished one may translate the
+    /// chapter already. If such a job failed it is tried again; if the user
+    /// cancelled it, it stays cancelled. Returns whether a job was started.
+    pub fn ensure_chapter(&self, url: &str, number: u32, spec: JobSpec) -> bool {
+        let started =
+            self.shared.change(|data| {
+                if data.entries.iter().any(|entry| {
+                    !entry.state.is_finished() && entry.spec.may_translate(url, number)
+                }) {
+                    return false;
+                }
+                // The newest job for just this chapter says how the last try went.
+                match data
+                    .entries
+                    .iter_mut()
+                    .rev()
+                    .find(|entry| entry.spec == spec)
+                {
+                    Some(entry) if entry.state == EntryState::Cancelled => false,
+                    Some(entry) if entry.state == EntryState::Failed => {
+                        entry.restart();
+                        true
+                    }
+                    _ => {
+                        data.push(spec);
+                        true
+                    }
+                }
+            });
+        if started {
+            self.shared.wake.notify_one();
+        }
+        started
+    }
+
+    /// Whether a job that may translate chapter `number` of the novel at `url` is
+    /// running or waiting its turn.
+    pub fn is_coming(&self, url: &str, number: u32) -> bool {
+        self.entries().iter().any(|entry| {
+            matches!(
+                entry.state,
+                EntryState::Waiting | EntryState::Running | EntryState::NeedsReview
+            ) && entry.spec.may_translate(url, number)
+        })
     }
 
     /// Holds a waiting entry, or pauses a running one at the next chapter boundary.
@@ -328,10 +388,7 @@ impl JobQueue {
             if let Some(entry) = data.entry(id)
                 && entry.state.is_finished()
             {
-                entry.state = EntryState::Waiting;
-                entry.error = None;
-                entry.problems.clear();
-                entry.status = JobStatus::default();
+                entry.restart();
             }
         });
         self.shared.wake.notify_one();

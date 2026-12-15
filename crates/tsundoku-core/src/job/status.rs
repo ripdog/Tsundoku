@@ -158,6 +158,9 @@ impl JobStatus {
                     self.activity = "Everything is already translated".to_string();
                 }
             }
+            JobEvent::ChaptersLeftForLater { .. } if self.total == 0 => {
+                self.activity = "The rest is translated as you read".to_string();
+            }
             JobEvent::ChapterTranslating { number, .. } => {
                 self.activity = format!("Translating chapter {number}");
             }
