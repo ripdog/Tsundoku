@@ -202,6 +202,13 @@ mod tests {
 
 ### Git Practices
 
+- Commit your own work when a task is finished; don't wait to be asked, and don't leave
+  it in the working tree for the next session to untangle. Commit each logical change as
+  it is done and tested, rather than everything at the end
+- Split unrelated changes into separate commits, each of which builds and passes its tests
+- If you are on `master`, make a branch first. Don't push unless asked
+- Before starting, check `git status`: leave changes you didn't make out of your commits,
+  and mention them
 - Write clear, concise commit messages
 - Keep commits atomic and focused
 - Don't commit secrets or API keys
