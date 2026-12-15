@@ -1,0 +1,21 @@
+[package]
+name = "tsundoku-dict"
+description = "Offline dictionaries: looks up the word at a place in a text"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+flate2.workspace = true
+futures.workspace = true
+quick-xml.workspace = true
+reqwest.workspace = true
+# Statements are kept ready: one lookup tries hundreds of forms.
+rusqlite = { workspace = true, features = ["cache"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true

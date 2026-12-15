@@ -4,6 +4,7 @@ members = ["crates/*"]
 default-members = [
     "crates/tsundoku-app",
     "crates/tsundoku-core",
+    "crates/tsundoku-dict",
     "crates/tsundoku-store",
     "crates/tsundoku-sync",
     "crates/tsundoku-relay",
@@ -19,6 +20,7 @@ edition = "2024"
 [workspace.dependencies]
 tsundoku-app = { path = "crates/tsundoku-app" }
 tsundoku-core = { path = "crates/tsundoku-core" }
+tsundoku-dict = { path = "crates/tsundoku-dict" }
 tsundoku-ffi = { path = "crates/tsundoku-ffi" }
 tsundoku-store = { path = "crates/tsundoku-store" }
 tsundoku-sync = { path = "crates/tsundoku-sync" }
@@ -29,7 +31,9 @@ blake3 = "1.8.9"
 clap = { version = "4.5.54", features = ["derive"] }
 clap_complete = "4.5.61"
 dirs = "6.0.0"
+flate2 = "1.1.11"
 futures = { version = "0.3.31", features = ["std"] }
+quick-xml = "0.42.0"
 regex = "1.12.2"
 reqwest = { version = "0.13.1", features = ["brotli", "cookies", "form", "gzip", "json", "stream"] }
 rpassword = "7.5.5"

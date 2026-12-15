@@ -1,0 +1,1123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A few entries of JMdict, (c) the Electronic Dictionary Research and Development Group, CC BY-SA 4.0 -->
+<!DOCTYPE JMdict [
+<!ENTITY baseb "baseball">
+<!ENTITY rK "rarely used kanji form">
+<!ENTITY sK "search-only kanji form">
+<!ENTITY abbr "abbreviation">
+<!ENTITY col "colloquial">
+<!ENTITY sl "slang">
+<!ENTITY uk "word usually written using kana alone">
+<!ENTITY adj-i "adjective (keiyoushi)">
+<!ENTITY adv "adverb (fukushi)">
+<!ENTITY aux-v "auxiliary verb">
+<!ENTITY ctr "counter">
+<!ENTITY n "noun (common) (futsuumeishi)">
+<!ENTITY prt "particle">
+<!ENTITY suf "suffix">
+<!ENTITY v1 "Ichidan verb">
+<!ENTITY v5k-s "Godan verb - Iku/Yuku special class">
+<!ENTITY v5r "Godan verb with 'ru' ending">
+<!ENTITY vi "intransitive verb">
+<!ENTITY vs "noun or participle which takes the aux. verb suru">
+<!ENTITY vs-i "suru verb - included">
+<!ENTITY vt "transitive verb">
+<!ENTITY gikun "gikun (meaning as reading) or jukujikun (special kanji reading)">
+<!ENTITY sk "search-only kana form">
+]>
+<!-- JMdict created: 2026-12-04 -->
+<JMdict>
+<entry>
+<ent_seq>1080510</ent_seq>
+<r_ele>
+<reb>テレビ</reb>
+<re_pri>gai1</re_pri>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<xref>テレビジョン</xref>
+<misc>&abbr;</misc>
+<gloss>television</gloss>
+<gloss>TV</gloss>
+<example>
+<ex_srce exsrc_type="tat">232489</ex_srce>
+<ex_text>テレビ</ex_text>
+<ex_sent xml:lang="jpn">あなたはどこでテレビを見ますか。</ex_sent>
+<ex_sent xml:lang="eng">Where do you watch television?</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>TV program</gloss>
+<gloss>TV programme</gloss>
+<gloss>TV broadcast</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1157170</ent_seq>
+<k_ele>
+<keb>為る</keb>
+<ke_inf>&rK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>する</reb>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<sense>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<gloss>to do</gloss>
+<gloss>to carry out</gloss>
+<gloss>to perform</gloss>
+<example>
+<ex_srce exsrc_type="tat">236605</ex_srce>
+<ex_text>する</ex_text>
+<ex_sent xml:lang="jpn">「これ以上何も言うことはありません、いいわけをするのはいやですから」と彼は言った。</ex_sent>
+<ex_sent xml:lang="eng">He said, "I will say nothing more, because I hate making excuses."</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<gloss>to cause to become</gloss>
+<gloss>to make (into)</gloss>
+<gloss>to turn (into)</gloss>
+<example>
+<ex_srce exsrc_type="tat">204729</ex_srce>
+<ex_text>する</ex_text>
+<ex_sent xml:lang="jpn">それらはあなたを暖かくするのに役立つでしょう。</ex_sent>
+<ex_sent xml:lang="eng">They will help you to get warm.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<gloss>to serve as</gloss>
+<gloss>to act as</gloss>
+<gloss>to work as</gloss>
+<example>
+<ex_srce exsrc_type="tat">123813</ex_srce>
+<ex_text>して</ex_text>
+<ex_sent xml:lang="jpn">頭痛を言い訳にして、彼は早く帰った。</ex_sent>
+<ex_sent xml:lang="eng">He used a headache as an excuse for leaving early.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<gloss>to wear (clothes, a facial expression, etc.)</gloss>
+<example>
+<ex_srce exsrc_type="tat">204304</ex_srce>
+<ex_text>する</ex_text>
+<ex_sent xml:lang="jpn">そんな苦虫を噛みつぶしたような顔するなよ。</ex_sent>
+<ex_sent xml:lang="eng">Don't make such a sour face.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<s_inf>as 〜にする,〜とする</s_inf>
+<gloss>to judge as being</gloss>
+<gloss>to view as being</gloss>
+<gloss>to think of as</gloss>
+<gloss>to treat as</gloss>
+<gloss>to use as</gloss>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<s_inf>as 〜にする</s_inf>
+<gloss>to decide on</gloss>
+<gloss>to choose</gloss>
+<example>
+<ex_srce exsrc_type="tat">175788</ex_srce>
+<ex_text>し</ex_text>
+<ex_sent xml:lang="jpn">結構です。それにしましょう。</ex_sent>
+<ex_sent xml:lang="eng">All right. I'll take it.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<s_inf>as 〜がする</s_inf>
+<gloss>to be sensed (of a smell, noise, etc.)</gloss>
+<example>
+<ex_srce exsrc_type="tat">449136</ex_srce>
+<ex_text>する</ex_text>
+<ex_sent xml:lang="jpn">このスープはいやなにおいがする。腐っているでしょう？</ex_sent>
+<ex_sent xml:lang="eng">This soup smells horrible. Do you think it's gone off?</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be (in a state, condition, etc.)</gloss>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be worth</gloss>
+<gloss>to cost</gloss>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to pass (of time)</gloss>
+<gloss>to elapse</gloss>
+<example>
+<ex_srce exsrc_type="tat">106699</ex_srce>
+<ex_text>したら</ex_text>
+<ex_sent xml:lang="jpn">彼は三日したら出発する。</ex_sent>
+<ex_sent xml:lang="eng">He is leaving in three days.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vt;</pos>
+<misc>&uk;</misc>
+<s_inf>as AをBにする</s_inf>
+<gloss>to place, or raise, person A to a post or status B</gloss>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vt;</pos>
+<misc>&uk;</misc>
+<s_inf>as AをBにする</s_inf>
+<gloss>to transform A to B</gloss>
+<gloss>to make A into B</gloss>
+<gloss>to exchange A for B</gloss>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vt;</pos>
+<misc>&uk;</misc>
+<s_inf>as AをBにする</s_inf>
+<gloss>to make use of A for B</gloss>
+<gloss>to view A as B</gloss>
+<gloss>to handle A as if it were B</gloss>
+</sense>
+<sense>
+<pos>&vs-i;</pos>
+<pos>&vt;</pos>
+<misc>&uk;</misc>
+<s_inf>as AをBにする</s_inf>
+<gloss>to feel A about B</gloss>
+</sense>
+<sense>
+<pos>&suf;</pos>
+<pos>&vs-i;</pos>
+<misc>&uk;</misc>
+<gloss>verbalizing suffix (applies to nouns noted in this dictionary with the part of speech "vs")</gloss>
+</sense>
+<sense>
+<pos>&aux-v;</pos>
+<pos>&vs-i;</pos>
+<xref>お願いします</xref>
+<xref>御・1</xref>
+<misc>&uk;</misc>
+<gloss>creates a humble verb (after a noun prefixed with "o" or "go")</gloss>
+</sense>
+<sense>
+<pos>&aux-v;</pos>
+<pos>&vs-i;</pos>
+<xref>とする・1</xref>
+<misc>&uk;</misc>
+<s_inf>as 〜うとする,〜ようとする</s_inf>
+<gloss>to be just about to</gloss>
+<gloss>to be just starting to</gloss>
+<gloss>to try to</gloss>
+<gloss>to attempt to</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1221270</ent_seq>
+<k_ele>
+<keb>帰る</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news2</ke_pri>
+<ke_pri>nf37</ke_pri>
+</k_ele>
+<k_ele>
+<keb>還る</keb>
+</k_ele>
+<k_ele>
+<keb>歸る</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<k_ele>
+<keb>復る</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>かえる</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news2</re_pri>
+<re_pri>nf37</re_pri>
+</r_ele>
+<sense>
+<pos>&v5r;</pos>
+<pos>&vi;</pos>
+<gloss>to return</gloss>
+<gloss>to come home</gloss>
+<gloss>to go home</gloss>
+<gloss>to go back</gloss>
+<example>
+<ex_srce exsrc_type="tat">77432</ex_srce>
+<ex_text>帰れ</ex_text>
+<ex_sent xml:lang="jpn">恋人よ、我に帰れ。</ex_sent>
+<ex_sent xml:lang="eng">Lover, come back to me.</ex_sent>
+</example>
+<example>
+<ex_srce exsrc_type="tat">100015</ex_srce>
+<ex_text>帰った</ex_text>
+<ex_sent xml:lang="jpn">彼は帽子を取りに帰った。</ex_sent>
+<ex_sent xml:lang="eng">He went back to get his hat.</ex_sent>
+</example>
+<example>
+<ex_srce exsrc_type="tat">108500</ex_srce>
+<ex_text>帰った</ex_text>
+<ex_sent xml:lang="jpn">彼は久しぶりに家に帰った。</ex_sent>
+<ex_sent xml:lang="eng">He returned home after a long absence.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v5r;</pos>
+<pos>&vi;</pos>
+<gloss>to leave (of a guest, customer, etc.)</gloss>
+<example>
+<ex_srce exsrc_type="tat">235969</ex_srce>
+<ex_text>帰り</ex_text>
+<ex_sent xml:lang="jpn">１１時を過ぎると、お客たちは三々五々帰り始めた。</ex_sent>
+<ex_sent xml:lang="eng">After 11 o'clock the guests began to leave by twos and threes.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v5r;</pos>
+<pos>&vi;</pos>
+<field>&baseb;</field>
+<gloss>to get home</gloss>
+<gloss>to get to home plate</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1283190</ent_seq>
+<k_ele>
+<keb>高い</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf08</ke_pri>
+</k_ele>
+<k_ele>
+<keb>高価い</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<k_ele>
+<keb>高ーい</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>たかい</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf08</re_pri>
+</r_ele>
+<r_ele>
+<reb>たかーい</reb>
+<re_inf>&sk;</re_inf>
+</r_ele>
+<r_ele>
+<reb>たっけー</reb>
+<re_inf>&sk;</re_inf>
+</r_ele>
+<r_ele>
+<reb>たっかーい</reb>
+<re_inf>&sk;</re_inf>
+</r_ele>
+<sense>
+<pos>&adj-i;</pos>
+<ant>低い・1</ant>
+<gloss>high</gloss>
+<gloss>tall</gloss>
+<example>
+<ex_srce exsrc_type="tat">179572</ex_srce>
+<ex_text>高い</ex_text>
+<ex_sent xml:lang="jpn">銀行はリスクの高い顧客へのローンには高い金利をつける。</ex_sent>
+<ex_sent xml:lang="eng">Banks charge higher interest on loans to risky customers.</ex_sent>
+</example>
+<example>
+<ex_srce exsrc_type="tat">84930</ex_srce>
+<ex_text>高い</ex_text>
+<ex_sent xml:lang="jpn">富士山は日本で一番高い山です。</ex_sent>
+<ex_sent xml:lang="eng">Mt. Fuji is the highest mountain in Japan.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&adj-i;</pos>
+<gloss>expensive</gloss>
+<gloss>high-priced</gloss>
+<example>
+<ex_srce exsrc_type="tat">204136</ex_srce>
+<ex_text>高い</ex_text>
+<ex_sent xml:lang="jpn">そんな高い車を買う余裕はありません。</ex_sent>
+<ex_sent xml:lang="eng">I can't afford to buy such an expensive car.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&adj-i;</pos>
+<gloss>high (level)</gloss>
+<gloss>above average (in degree, quality, etc.)</gloss>
+<example>
+<ex_srce exsrc_type="tat">145364</ex_srce>
+<ex_text>高い</ex_text>
+<ex_sent xml:lang="jpn">新しい製造過程は高い歩留まりを可能にする。</ex_sent>
+<ex_sent xml:lang="eng">The new production process achieves a high yield.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&adj-i;</pos>
+<gloss>loud</gloss>
+</sense>
+<sense>
+<pos>&adj-i;</pos>
+<gloss>high-pitched</gloss>
+<gloss>shrill</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1310260</ent_seq>
+<k_ele>
+<keb>支度</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf15</ke_pri>
+</k_ele>
+<k_ele>
+<keb>仕度</keb>
+</k_ele>
+<r_ele>
+<reb>したく</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf15</re_pri>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<pos>&vs;</pos>
+<pos>&vt;</pos>
+<gloss>preparation</gloss>
+<gloss>arrangements</gloss>
+<example>
+<ex_srce exsrc_type="tat">214817</ex_srce>
+<ex_text>支度</ex_text>
+<ex_sent xml:lang="jpn">すぐに旅の支度をしなさい。</ex_sent>
+<ex_sent xml:lang="eng">Get ready for the trip at once.</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>1340450</ent_seq>
+<k_ele>
+<keb>出来る</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf15</ke_pri>
+</k_ele>
+<k_ele>
+<keb>出きる</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<k_ele>
+<keb>出來る</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>できる</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf15</re_pri>
+</r_ele>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be able to do</gloss>
+<gloss>to be possible</gloss>
+<gloss>to be permitted (to do)</gloss>
+<example>
+<ex_srce exsrc_type="tat">4951</ex_srce>
+<ex_text>できない</ex_text>
+<ex_sent xml:lang="jpn">申し訳ないけど長居できないんですよ。</ex_sent>
+<ex_sent xml:lang="eng">I'm sorry, I can't stay long.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be good at</gloss>
+<gloss>to do well</gloss>
+<gloss>to be proficient (in)</gloss>
+<gloss>to be capable</gloss>
+<example>
+<ex_srce exsrc_type="tat">236135</ex_srce>
+<ex_text>できました</ex_text>
+<ex_sent xml:lang="jpn">「論文できましたか」「いや、残念ですが、まだ書き終えていません」</ex_sent>
+<ex_sent xml:lang="eng">"Is the essay ready?" "No, I'm sorry. I haven't finished writing it yet."</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to come into existence</gloss>
+<gloss>to form</gloss>
+<gloss>to appear</gloss>
+<gloss>to come up (of a matter)</gloss>
+<gloss>to be born</gloss>
+<gloss>to make (a friend)</gloss>
+<gloss>to get (a girlfriend, free time, etc.)</gloss>
+<example>
+<ex_srce exsrc_type="tat">231325</ex_srce>
+<ex_text>できている</ex_text>
+<ex_sent xml:lang="jpn">あのサッカーボールは本物の革でできている。</ex_sent>
+<ex_sent xml:lang="eng">That football is made of genuine leather.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be made</gloss>
+<gloss>to be built</gloss>
+<gloss>to be constructed</gloss>
+<gloss>to be formed</gloss>
+<gloss>to be established</gloss>
+<gloss>to be set up</gloss>
+<example>
+<ex_srce exsrc_type="tat">201738</ex_srce>
+<ex_text>できます</ex_text>
+<ex_sent xml:lang="jpn">トイレお借りできますか。</ex_sent>
+<ex_sent xml:lang="eng">May I use your toilet?</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be finished</gloss>
+<gloss>to be completed</gloss>
+<gloss>to be done</gloss>
+<gloss>to be ready</gloss>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to grow (of a crop)</gloss>
+<gloss>to be produced</gloss>
+<example>
+<ex_srce exsrc_type="tat">227425</ex_srce>
+<ex_text>出来る</ex_text>
+<ex_sent xml:lang="jpn">オレンジは暖かい国で出来る。</ex_sent>
+<ex_sent xml:lang="eng">Oranges grow in warm countries.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<gloss>to be mature and well-balanced</gloss>
+<gloss>to be of fine character</gloss>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<s_inf>as できている</s_inf>
+<gloss>to be by nature</gloss>
+<gloss>to be born ...</gloss>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<misc>&col;</misc>
+<s_inf>usu. as できている</s_inf>
+<gloss>to become (sexually) involved (with)</gloss>
+<gloss>to become intimate (with)</gloss>
+<gloss>to take up (with someone)</gloss>
+<example>
+<ex_srce exsrc_type="tat">230516</ex_srce>
+<ex_text>できている</ex_text>
+<ex_sent xml:lang="jpn">あの二人はどうもできているらしい。</ex_sent>
+<ex_sent xml:lang="eng">They seem to be in love with each other.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<misc>&col;</misc>
+<gloss>to get pregnant</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1358280</ent_seq>
+<k_ele>
+<keb>食べる</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news2</ke_pri>
+<ke_pri>nf25</ke_pri>
+</k_ele>
+<k_ele>
+<keb>喰べる</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>たべる</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news2</re_pri>
+<re_pri>nf25</re_pri>
+</r_ele>
+<sense>
+<pos>&v1;</pos>
+<pos>&vt;</pos>
+<gloss>to eat</gloss>
+<example>
+<ex_srce exsrc_type="tat">193344</ex_srce>
+<ex_text>食べる</ex_text>
+<ex_sent xml:lang="jpn">もっと果物を食べるべきです。</ex_sent>
+<ex_sent xml:lang="eng">You should eat more fruit.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v1;</pos>
+<pos>&vt;</pos>
+<gloss>to live on (e.g. a salary)</gloss>
+<gloss>to live off</gloss>
+<gloss>to subsist on</gloss>
+<example>
+<ex_srce exsrc_type="tat">81964</ex_srce>
+<ex_text>食べて</ex_text>
+<ex_sent xml:lang="jpn">僕は脚本家で食べていく決心をした。</ex_sent>
+<ex_sent xml:lang="eng">I am determined to make a living as a playwright.</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>1358340</ent_seq>
+<k_ele>
+<keb>食べ物</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf08</ke_pri>
+</k_ele>
+<k_ele>
+<keb>食べもの</keb>
+<ke_inf>&sK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>たべもの</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf08</re_pri>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<gloss>food</gloss>
+<example>
+<ex_srce exsrc_type="tat">77640</ex_srce>
+<ex_text>食べ物</ex_text>
+<ex_sent xml:lang="jpn">冷蔵庫の中にたくさんの食べ物が入っていますか。</ex_sent>
+<ex_sent xml:lang="eng">Is there much food in the refrigerator?</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>1366410</ent_seq>
+<k_ele>
+<keb>人</keb>
+<ke_pri>ichi1</ke_pri>
+</k_ele>
+<r_ele>
+<reb>じん</reb>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<sense>
+<pos>&suf;</pos>
+<s_inf>indicates nationality, race, origin, etc.</s_inf>
+<gloss>-ian (e.g. Italian)</gloss>
+<gloss>-ite (e.g. Tokyoite)</gloss>
+</sense>
+<sense>
+<pos>&suf;</pos>
+<s_inf>indicates expertise (in a certain field)</s_inf>
+<gloss>-er (e.g. performer, etc.)</gloss>
+<gloss>person working with ...</gloss>
+</sense>
+<sense>
+<pos>&suf;</pos>
+<s_inf>usu. in compound words</s_inf>
+<gloss>man</gloss>
+<gloss>person</gloss>
+<gloss>people</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1414520</ent_seq>
+<k_ele>
+<keb>大地</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf09</ke_pri>
+</k_ele>
+<r_ele>
+<reb>だいち</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf09</re_pri>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<gloss>earth</gloss>
+<gloss>ground</gloss>
+<gloss>the solid earth</gloss>
+<gloss>the (vast) land</gloss>
+<example>
+<ex_srce exsrc_type="tat">137399</ex_srce>
+<ex_text>大地</ex_text>
+<ex_sent xml:lang="jpn">大地が揺れるのが感じられた。</ex_sent>
+<ex_sent xml:lang="eng">The earth was felt to tremble.</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>1512670</ent_seq>
+<k_ele>
+<keb>勉強</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf03</ke_pri>
+</k_ele>
+<r_ele>
+<reb>べんきょう</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf03</re_pri>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<pos>&vs;</pos>
+<pos>&vt;</pos>
+<gloss>study</gloss>
+<example>
+<ex_srce exsrc_type="tat">184483</ex_srce>
+<ex_text>勉強</ex_text>
+<ex_sent xml:lang="jpn">学校ではどんな科目を勉強しますか。</ex_sent>
+<ex_sent xml:lang="eng">What subjects do you study at school?</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&n;</pos>
+<pos>&vs;</pos>
+<pos>&vi;</pos>
+<gloss>diligence</gloss>
+<gloss>working hard</gloss>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>experience</gloss>
+<gloss>knowledge</gloss>
+<gloss>lesson (for the future)</gloss>
+</sense>
+<sense>
+<pos>&n;</pos>
+<pos>&vs;</pos>
+<pos>&vt;</pos>
+<pos>&vi;</pos>
+<gloss>discount</gloss>
+<gloss>price reduction</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1546550</ent_seq>
+<k_ele>
+<keb>葉</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf04</ke_pri>
+</k_ele>
+<r_ele>
+<reb>は</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf04</re_pri>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<gloss>leaf</gloss>
+<gloss>blade (of grass)</gloss>
+<gloss>(pine) needle</gloss>
+<gloss>frond</gloss>
+<gloss>foliage</gloss>
+<example>
+<ex_srce exsrc_type="tat">224180</ex_srce>
+<ex_text>葉</ex_text>
+<ex_sent xml:lang="jpn">こちらには大きなハスの葉があります。</ex_sent>
+<ex_sent xml:lang="eng">We have very big lotus leaves.</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>1578850</ent_seq>
+<k_ele>
+<keb>行く</keb>
+<ke_pri>ichi1</ke_pri>
+</k_ele>
+<k_ele>
+<keb>往く</keb>
+<ke_inf>&rK;</ke_inf>
+</k_ele>
+<r_ele>
+<reb>いく</reb>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<r_ele>
+<reb>ゆく</reb>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<r_ele>
+<reb>イク</reb>
+<re_inf>&sk;</re_inf>
+</r_ele>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<xref>来る・1</xref>
+<gloss>to go</gloss>
+<gloss>to move (towards)</gloss>
+<gloss>to head (towards)</gloss>
+<gloss>to leave (for)</gloss>
+<example>
+<ex_srce exsrc_type="tat">226648</ex_srce>
+<ex_text>行って</ex_text>
+<ex_sent xml:lang="jpn">お母さん、泳ぎに行ってもいい？</ex_sent>
+<ex_sent xml:lang="eng">Can I go swimming, Mother?</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<gloss>to move through</gloss>
+<gloss>to travel across</gloss>
+<gloss>to walk along (e.g. a road)</gloss>
+<example>
+<ex_srce exsrc_type="tat">391896</ex_srce>
+<ex_text>行った</ex_text>
+<ex_sent xml:lang="jpn">探検家が山中の道なき道を行った。</ex_sent>
+<ex_sent xml:lang="eng">The explorer pushed his way through the trackless mountain region.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<gloss>to go (well, badly, etc.)</gloss>
+<gloss>to proceed</gloss>
+<gloss>to turn out</gloss>
+<gloss>to get along</gloss>
+<example>
+<ex_srce exsrc_type="tat">178562</ex_srce>
+<ex_text>行きました</ex_text>
+<ex_sent xml:lang="jpn">あなたのおかげで仕事がうまく行きました。</ex_sent>
+<ex_sent xml:lang="eng">Thanks to you, the job went well.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<s_inf>oft. as で〜</s_inf>
+<gloss>to do (in a particular way)</gloss>
+<gloss>to go (with; a choice)</gloss>
+<gloss>to try</gloss>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<gloss>to pass (of time, seasons, etc.)</gloss>
+<gloss>to go by</gloss>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<gloss>to stream</gloss>
+<gloss>to flow</gloss>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<s_inf>usu. written as 逝く</s_inf>
+<gloss>to die</gloss>
+<gloss>to pass away</gloss>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<gloss>to reach (a stage, extent, age, etc.)</gloss>
+<gloss>to get to</gloss>
+<gloss>to go (so far as ...)</gloss>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<gloss>to reach (of information, instructions, wind, etc.)</gloss>
+<gloss>to arrive</gloss>
+</sense>
+<sense>
+<pos>&aux-v;</pos>
+<pos>&v5k-s;</pos>
+<misc>&uk;</misc>
+<s_inf>after the -te form of a verb; い sometimes omitted in casual speech</s_inf>
+<gloss>to continue ...</gloss>
+<gloss>to go on ...</gloss>
+<gloss>to (progress) steadily</gloss>
+<gloss>to gradually ...</gloss>
+<gloss>to progressively ...</gloss>
+<example>
+<ex_srce exsrc_type="tat">212159</ex_srce>
+<ex_text>いった</ex_text>
+<ex_sent xml:lang="jpn">その音はだんだん小さくなっていった。</ex_sent>
+<ex_sent xml:lang="eng">The sound grew fainter and fainter.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<misc>&col;</misc>
+<s_inf>oft. written as イク</s_inf>
+<gloss>to have an orgasm</gloss>
+<gloss>to come</gloss>
+<gloss>to cum</gloss>
+</sense>
+<sense>
+<pos>&v5k-s;</pos>
+<pos>&vi;</pos>
+<misc>&uk;</misc>
+<misc>&sl;</misc>
+<gloss>to trip</gloss>
+<gloss>to get high</gloss>
+<gloss>to have a drug-induced hallucination</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>1579110</ent_seq>
+<k_ele>
+<keb>今日</keb>
+<ke_pri>ichi1</ke_pri>
+<ke_pri>news1</ke_pri>
+<ke_pri>nf02</ke_pri>
+</k_ele>
+<r_ele>
+<reb>きょう</reb>
+<re_inf>&gikun;</re_inf>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<r_ele>
+<reb>こんにち</reb>
+<re_pri>ichi1</re_pri>
+<re_pri>news1</re_pri>
+<re_pri>nf02</re_pri>
+</r_ele>
+<r_ele>
+<reb>こんち</reb>
+</r_ele>
+<r_ele>
+<reb>こんじつ</reb>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<pos>&adv;</pos>
+<gloss>today</gloss>
+<gloss>this day</gloss>
+<example>
+<ex_srce exsrc_type="tat">209845</ex_srce>
+<ex_text>今日</ex_text>
+<ex_sent xml:lang="jpn">その事故は去年の今日、起きたのだ。</ex_sent>
+<ex_sent xml:lang="eng">The accident happened a year ago today.</ex_sent>
+</example>
+<example>
+<ex_srce exsrc_type="tat">232046</ex_srce>
+<ex_text>今日</ex_text>
+<ex_sent xml:lang="jpn">今日は何をしたいですか。</ex_sent>
+<ex_sent xml:lang="eng">What would you like to do today?</ex_sent>
+</example>
+</sense>
+<sense>
+<stagr>こんにち</stagr>
+<pos>&n;</pos>
+<pos>&adv;</pos>
+<gloss>these days</gloss>
+<gloss>recently</gloss>
+<gloss>nowadays</gloss>
+<example>
+<ex_srce exsrc_type="tat">171479</ex_srce>
+<ex_text>今日</ex_text>
+<ex_sent xml:lang="jpn">今日ますます多くの人が、都会より田舎の生活を好むようになっています。</ex_sent>
+<ex_sent xml:lang="eng">Nowadays more and more people prefer country life to city life.</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>1580640</ent_seq>
+<k_ele>
+<keb>人</keb>
+<ke_pri>ichi1</ke_pri>
+</k_ele>
+<r_ele>
+<reb>ひと</reb>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<r_ele>
+<reb>ヒト</reb>
+<re_nokanji/>
+</r_ele>
+<sense>
+<pos>&n;</pos>
+<gloss>person</gloss>
+<gloss>someone</gloss>
+<gloss>somebody</gloss>
+<example>
+<ex_srce exsrc_type="tat">221002</ex_srce>
+<ex_text>人</ex_text>
+<ex_sent xml:lang="jpn">この人は画家だ！</ex_sent>
+<ex_sent xml:lang="eng">This fellow is an artist!</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>human beings</gloss>
+<gloss>mankind</gloss>
+<gloss>man</gloss>
+<gloss>people</gloss>
+<gloss>humans</gloss>
+<example>
+<ex_srce exsrc_type="tat">144530</ex_srce>
+<ex_text>人</ex_text>
+<ex_sent xml:lang="jpn">人は意識のある生き物だ。</ex_sent>
+<ex_sent xml:lang="eng">Man is a conscious being.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&n;</pos>
+<misc>&uk;</misc>
+<s_inf>usu. ヒト</s_inf>
+<gloss>human (Homo sapiens)</gloss>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>(other) people</gloss>
+<gloss>others</gloss>
+<example>
+<ex_srce exsrc_type="tat">144697</ex_srce>
+<ex_text>人</ex_text>
+<ex_sent xml:lang="jpn">人がなんと言おうと僕は君の味方だ。</ex_sent>
+<ex_sent xml:lang="eng">I'll stand by you no matter what others may say.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>character</gloss>
+<gloss>personality</gloss>
+<gloss>nature</gloss>
+<example>
+<ex_srce exsrc_type="tat">184568</ex_srce>
+<ex_text>人</ex_text>
+<ex_sent xml:lang="jpn">確かに彼はハンサムでないが、人がよい。</ex_sent>
+<ex_sent xml:lang="eng">He is not handsome, to be sure, but he is good-natured.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>capable person</gloss>
+<gloss>competent person</gloss>
+<gloss>suitable person</gloss>
+<gloss>right person</gloss>
+</sense>
+<sense>
+<pos>&n;</pos>
+<gloss>adult</gloss>
+<gloss>grown-up</gloss>
+</sense>
+<sense>
+<pos>&n;</pos>
+<s_inf>used when rebuking or criticizing someone</s_inf>
+<gloss>I</gloss>
+<gloss>me</gloss>
+<gloss>one</gloss>
+</sense>
+</entry>
+<entry>
+<ent_seq>2028920</ent_seq>
+<r_ele>
+<reb>は</reb>
+<re_pri>spec1</re_pri>
+</r_ele>
+<sense>
+<pos>&prt;</pos>
+<s_inf>pronounced わ in modern Japanese</s_inf>
+<gloss>indicates sentence topic</gloss>
+<example>
+<ex_srce exsrc_type="tat">231055</ex_srce>
+<ex_text>は</ex_text>
+<ex_sent xml:lang="jpn">あの犬はしっぽが短い。</ex_sent>
+<ex_sent xml:lang="eng">That dog has a short tail.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&prt;</pos>
+<gloss>indicates contrast with another option (stated or unstated)</gloss>
+<example>
+<ex_srce exsrc_type="tat">226389</ex_srce>
+<ex_text>は</ex_text>
+<ex_sent xml:lang="jpn">かぜには大食、熱には小食。</ex_sent>
+<ex_sent xml:lang="eng">Feed a cold and starve a fever.</ex_sent>
+</example>
+</sense>
+<sense>
+<pos>&prt;</pos>
+<gloss>adds emphasis</gloss>
+<example>
+<ex_srce exsrc_type="tat">83066</ex_srce>
+<ex_text>は</ex_text>
+<ex_sent xml:lang="jpn">母はぜったいに早起きはしない。</ex_sent>
+<ex_sent xml:lang="eng">My mother never gets up early.</ex_sent>
+</example>
+</sense>
+</entry>
+<entry>
+<ent_seq>2149890</ent_seq>
+<k_ele>
+<keb>人</keb>
+<ke_pri>ichi1</ke_pri>
+</k_ele>
+<r_ele>
+<reb>にん</reb>
+<re_pri>ichi1</re_pri>
+</r_ele>
+<sense>
+<pos>&ctr;</pos>
+<gloss>counter for people</gloss>
+<example>
+<ex_srce exsrc_type="tat">235600</ex_srce>
+<ex_text>人</ex_text>
+<ex_sent xml:lang="jpn">２００人の人が昨年コレラで死んだ。</ex_sent>
+<ex_sent xml:lang="eng">Two hundred people died of cholera last year.</ex_sent>
+</example>
+</sense>
+</entry>
+</JMdict>

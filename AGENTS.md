@@ -85,6 +85,11 @@ crates/
 │           ├── pixiv.rs
 │           └── novelpia.rs
 ├── tsundoku-store/         # Library: SQLite op log, HLC, merge rules
+├── tsundoku-dict/          # Library: offline dictionaries for the reader (Japanese so far)
+│   └── src/
+│       ├── lookup.rs       # The word at a place in a text; ranking, furigana
+│       ├── install.rs      # Downloads the data and builds the file; store.rs: its schema
+│       └── japanese/       # Undoing inflection, JMdict import
 ├── tsundoku-sync/          # Library: E2E crypto, wire protocol, relay client, sync engine, keys
 │   └── src/
 │       ├── crypto.rs       # Vault key envelopes, ML-DSA-87 + P-384 identities, recovery
