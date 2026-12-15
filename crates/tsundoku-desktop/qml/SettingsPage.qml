@@ -12,6 +12,8 @@ Kirigami.ScrollablePage {
     property var config: null
     property var info: null
     property var notes: []
+    /// What Backend.dictionary() says.
+    property var dictionary: null
     property bool dirty: false
 
     function reload() {
@@ -69,7 +71,19 @@ Kirigami.ScrollablePage {
         }
     ]
 
-    Component.onCompleted: reload()
+    function reloadDictionary() {
+        dictionary = applicationWindow().unwrap(Backend.dictionary())
+    }
+
+    Component.onCompleted: {
+        reload()
+        reloadDictionary()
+    }
+
+    Connections {
+        target: Backend
+        function onDictionaryChanged() { page.reloadDictionary() }
+    }
 
     /// A prompt, editable, with a way back to the built-in one.
     component PromptField: ColumnLayout {
@@ -303,6 +317,65 @@ Kirigami.ScrollablePage {
                 Kirigami.FormData.label: "Finding names:"
                 Kirigami.FormData.labelAlignment: Qt.AlignTop
                 key: "name_scout"
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+                Kirigami.FormData.label: "Dictionary"
+            }
+            Controls.Label {
+                Kirigami.FormData.label: "Japanese:"
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.Wrap
+                text: {
+                    const dictionary = page.dictionary
+                    if (dictionary === null)
+                        return ""
+                    if (dictionary.activity !== null)
+                        return dictionary.activity + "…"
+                    if (!dictionary.installed)
+                        return "Not installed. With it, pointing at a word in original text shows what it means, without a connection."
+                    return dictionary.source + ", " + dictionary.entries.toLocaleString(Qt.locale(), "f", 0)
+                           + " entries, " + Math.round(dictionary.bytes / 1e6) + " MB"
+                }
+            }
+            Controls.ProgressBar {
+                visible: page.dictionary !== null && page.dictionary.activity !== null
+                indeterminate: page.dictionary === null || page.dictionary.progress === null
+                value: page.dictionary && page.dictionary.progress !== null ? page.dictionary.progress : 0
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                visible: text !== ""
+                wrapMode: Text.Wrap
+                color: Kirigami.Theme.negativeTextColor
+                text: page.dictionary && page.dictionary.error ? page.dictionary.error : ""
+            }
+            RowLayout {
+                enabled: page.dictionary !== null && page.dictionary.activity === null
+                Controls.Button {
+                    text: page.dictionary && page.dictionary.installed ? "Update" : "Download (13 MB)"
+                    icon.name: "download"
+                    onClicked: applicationWindow().unwrap(Backend.installDictionary())
+                }
+                Controls.Button {
+                    visible: page.dictionary !== null && page.dictionary.installed
+                    text: "Remove"
+                    icon.name: "edit-delete"
+                    onClicked: applicationWindow().unwrap(Backend.removeDictionary())
+                }
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.Wrap
+                textFormat: Text.StyledText
+                font: Kirigami.Theme.smallFont
+                opacity: 0.7
+                text: "Uses <a href=\"https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html\">JMdict</a>, the property of the Electronic Dictionary Research and Development Group, under its <a href=\"https://www.edrdg.org/edrdg/licence.html\">licence</a> (CC BY-SA 4.0)."
+                onLinkActivated: link => Qt.openUrlExternally(link)
             }
 
             Kirigami.Separator {

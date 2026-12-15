@@ -15,6 +15,7 @@
     </p>
     <ul>
       <li>A reader that flips between the translation and the original at the same place</li>
+      <li>An offline Japanese dictionary: point at a word in the original to see what it means</li>
       <li>A job queue with name review before translating</li>
       <li>End-to-end encrypted sync with your other devices through your own relay</li>
     </ul>

@@ -56,6 +56,8 @@ Kirigami.ScrollablePage {
         property real lineHeight: 1.7
         /// Column width in multiples of the font size.
         property real columnWidth: 34
+        /// Look up the word under the pointer in original text.
+        property bool dictionary: true
     }
 
     readonly property string fontFamily: prefs.fontFamily || Kirigami.Theme.defaultFont.family
@@ -81,6 +83,7 @@ Kirigami.ScrollablePage {
 
     /// Loads a chapter. Resumes at the saved position if it is in this chapter.
     function load(chapter, translation) {
+        dictionaryPopup.hide()
         const value = applicationWindow().unwrap(
             Backend.reader(novelKey, chapter, translation, original))
         if (value === null)
@@ -330,12 +333,20 @@ Kirigami.ScrollablePage {
         model: page.rows
         spacing: 0
         reuseItems: false
-        onContentYChanged: saveTimer.restart()
+        onContentYChanged: {
+            saveTimer.restart()
+            dictionaryPopup.hide()
+        }
 
         // These come before the list's own keys, which move between rows.
         Keys.onPressed: event => {
             const wasAutoScrolling = autoScroller.active
             autoScroller.stop()
+            if (event.key === Qt.Key_Escape && dictionaryPopup.visible) {
+                dictionaryPopup.hide()
+                event.accepted = true
+                return
+            }
             event.accepted = page.scrollKey(event)
                              || (wasAutoScrolling && event.key === Qt.Key_Escape)
         }
@@ -428,6 +439,7 @@ Kirigami.ScrollablePage {
                 font.letterSpacing: 1
             }
             TextEdit {
+                id: heading
                 Layout.alignment: Qt.AlignHCenter
                 Layout.preferredWidth: list.columnWidth
                 Layout.bottomMargin: Kirigami.Units.gridUnit * 1.5
@@ -443,6 +455,12 @@ Kirigami.ScrollablePage {
                 font.family: page.fontFamily
                 font.pixelSize: prefs.fontSize * 1.5
                 font.weight: Font.DemiBold
+
+                DictionaryHover {
+                    enabled: prefs.dictionary && page.showingOriginal
+                    edit: heading
+                    popup: dictionaryPopup
+                }
             }
         }
 
@@ -480,6 +498,7 @@ Kirigami.ScrollablePage {
                 spacing: prefs.fontSize * 0.3
 
                 TextEdit {
+                    id: mainText
                     Layout.fillWidth: true
                     readOnly: true
                     selectByMouse: true
@@ -491,9 +510,16 @@ Kirigami.ScrollablePage {
                     selectedTextColor: page.colors.text
                     font.family: page.fontFamily
                     font.pixelSize: prefs.fontSize
+
+                    DictionaryHover {
+                        enabled: prefs.dictionary && page.showingOriginal
+                        edit: mainText
+                        popup: dictionaryPopup
+                    }
                 }
 
                 TextEdit {
+                    id: originalText
                     Layout.fillWidth: true
                     visible: paragraph.expanded && !page.showingOriginal
                     readOnly: true
@@ -506,6 +532,12 @@ Kirigami.ScrollablePage {
                     selectedTextColor: page.colors.text
                     font.family: page.fontFamily
                     font.pixelSize: prefs.fontSize * 0.9
+
+                    DictionaryHover {
+                        enabled: prefs.dictionary
+                        edit: originalText
+                        popup: dictionaryPopup
+                    }
                 }
             }
         }
@@ -537,6 +569,15 @@ Kirigami.ScrollablePage {
                 }
             }
             Item { Layout.fillWidth: true }
+        }
+    }
+
+    DictionaryPopup {
+        id: dictionaryPopup
+        parent: page
+        onDeclined: {
+            prefs.dictionary = false
+            applicationWindow().showPassiveNotification("You can turn the dictionary on in Text Settings")
         }
     }
 
@@ -628,6 +669,12 @@ Kirigami.ScrollablePage {
                 stepSize: 1
                 value: prefs.columnWidth
                 onMoved: prefs.columnWidth = value
+            }
+            Controls.CheckBox {
+                Kirigami.FormData.label: "Dictionary:"
+                text: "Look up Japanese words under the pointer"
+                checked: prefs.dictionary
+                onToggled: prefs.dictionary = checked
             }
         }
     }

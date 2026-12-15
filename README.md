@@ -19,6 +19,8 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Desktop app (Linux, Qt/Kirigami): a library sorted by last translated, date added, last
   read or title; a reader that flips between the translation and the original at the same
   place, with scrolling keys and middle-click autoscroll; a job queue with in-app name review; and settings
+- Offline Japanese dictionary in the desktop reader: point at a word in original text to see
+  what it means, however it is inflected
 - Android app (Android 13+, phone and tablet) with the same library, reader, jobs, name
   review and settings; jobs run in the background with a notification
 - Sync between devices through your own relay, end-to-end encrypted with post-quantum
@@ -159,6 +161,18 @@ The library defaults to:
 - Linux: `~/.local/share/Tsundoku/library.sqlite3`
 - macOS: `~/Library/Application Support/Tsundoku/library.sqlite3`
 - Windows: `%APPDATA%\Tsundoku\library.sqlite3`
+
+#### Dictionary
+
+In the desktop app's reader, rest the pointer on a Japanese word, in a chapter shown in
+the original or in a paragraph opened with 原, and a popup shows its reading and meanings.
+It starts from the character under the pointer and finds the longest word there, undoing
+inflection (食べなかった → 食べる).
+
+The dictionary is JMdict, downloaded (13 MB) the first time, from the popup or from
+Settings → Dictionary, where it can also be updated or removed. After that it works
+offline. It is kept beside the library, in `dictionaries/`, and isn't synced. Text
+Settings in the reader turns the popup off.
 
 #### Paragraph Alignment
 
@@ -635,6 +649,12 @@ the release APK is unsigned.
 ## License
 
 Licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE) for details.
+
+The reader's dictionary uses the [JMdict](https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html)
+dictionary file, the property of the
+[Electronic Dictionary Research and Development Group](https://www.edrdg.org/), used in
+conformance with the Group's [licence](https://www.edrdg.org/edrdg/licence.html) (CC BY-SA 4.0).
+It is downloaded on request and not included, apart from a few entries used as test data.
 
 ## Contributing
 

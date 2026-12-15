@@ -8,6 +8,8 @@ fn main() {
         "qml/ReaderPage.qml",
         "qml/AutoScroller.qml",
         "qml/LineWheelHandler.qml",
+        "qml/DictionaryHover.qml",
+        "qml/DictionaryPopup.qml",
         "qml/NamesDialog.qml",
         "qml/NovelMenu.qml",
         "qml/JobsPage.qml",
