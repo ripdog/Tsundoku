@@ -49,6 +49,9 @@ pub enum JobEvent {
         title: String,
         /// Platform identifier.
         novel_id: String,
+        /// The novel's address, as the library keeps it. The job may have been
+        /// given another form of it.
+        url: String,
     },
     /// The chapter list was fetched.
     ChapterListFetched {

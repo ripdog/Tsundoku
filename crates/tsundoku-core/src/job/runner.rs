@@ -119,6 +119,7 @@ impl Runner {
         events.report(JobEvent::NovelFound {
             title: novel.title.clone(),
             novel_id: novel.novel_id.clone(),
+            url: novel.base_url.clone(),
         });
 
         let chapter_list = gate

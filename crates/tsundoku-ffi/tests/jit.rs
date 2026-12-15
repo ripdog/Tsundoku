@@ -103,5 +103,9 @@ fn opening_the_last_translated_chapter_queues_the_next() {
     assert_eq!(spec["scout"]["review"], false);
 
     let reader = value(app.reader("test:n1".into(), 1, None, false));
-    assert_eq!(reader["translation_coming"], false, "it has one already");
+    assert_eq!(
+        reader["coming"],
+        serde_json::Value::Null,
+        "it has one already"
+    );
 }

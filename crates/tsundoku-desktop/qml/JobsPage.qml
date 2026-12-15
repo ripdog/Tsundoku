@@ -168,9 +168,9 @@ Kirigami.ScrollablePage {
                 Repeater {
                     model: card.active ? Object.values(card.job.status.workers) : []
                     delegate: Controls.Label {
-                        required property string modelData
+                        required property var modelData
                         Layout.fillWidth: true
-                        text: "• " + modelData
+                        text: "• Chapter " + modelData.chapter + ", " + modelData.detail
                         opacity: 0.8
                         elide: Text.ElideRight
                     }

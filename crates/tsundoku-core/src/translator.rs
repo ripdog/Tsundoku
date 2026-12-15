@@ -11,7 +11,7 @@ use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tsundoku_store::{BlobHash, Segment};
 
 /// Refusal phrases that indicate the model declined to translate.
@@ -219,8 +219,8 @@ pub struct TranslationProgress {
     pub chars: usize,
     /// Characters of reasoning received, for models that stream their thinking.
     pub thinking_chars: usize,
-    /// Seconds elapsed since the current chunk started.
-    pub elapsed_secs: f64,
+    /// Characters arriving per second (see [`ReplyProgress::chars_per_sec`]).
+    pub chars_per_sec: usize,
     /// Current translation stage.
     pub stage: TranslationStage,
 }
@@ -235,7 +235,7 @@ impl TranslationProgress {
             total_chunks: 0,
             chars: 0,
             thinking_chars: 0,
-            elapsed_secs: 0.0,
+            chars_per_sec: 0,
             stage: TranslationStage::Idle,
         }
     }
@@ -245,6 +245,7 @@ impl TranslationProgress {
         ReplyProgress {
             thinking_chars: self.thinking_chars,
             reply_chars: self.chars,
+            chars_per_sec: self.chars_per_sec,
         }
     }
 }
@@ -544,11 +545,8 @@ impl Translator {
             .header("Authorization", format!("Bearer {}", self.api_config.key))
             .header("Content-Type", "application/json")
             .json(&request);
-        let started = Instant::now();
-        let full_response = crate::llm::stream_chat(request, |reply| {
-            report(position, reply, started.elapsed());
-        })
-        .await?;
+        let full_response =
+            crate::llm::stream_chat(request, |reply| report(position, reply)).await?;
 
         // Validate response
         let trimmed = full_response.trim().to_string();
@@ -599,7 +597,7 @@ impl Translator {
 }
 
 /// Reports how far the model's reply to the current chunk has got.
-fn report(position: Option<ChunkProgress<'_>>, reply: ReplyProgress, elapsed: Duration) {
+fn report(position: Option<ChunkProgress<'_>>, reply: ReplyProgress) {
     let Some(p) = position else { return };
     let stage = if p.total_chunks == 0 {
         TranslationStage::Title
@@ -617,7 +615,7 @@ fn report(position: Option<ChunkProgress<'_>>, reply: ReplyProgress, elapsed: Du
             total_chunks: p.total_chunks,
             chars: reply.reply_chars,
             thinking_chars: reply.thinking_chars,
-            elapsed_secs: elapsed.as_secs_f64(),
+            chars_per_sec: reply.chars_per_sec,
             stage,
         }));
 }
@@ -798,8 +796,9 @@ mod tests {
         let reply = ReplyProgress {
             thinking_chars: 0,
             reply_chars: 3,
+            chars_per_sec: 7,
         };
-        report(Some(position), reply, Duration::from_secs(1));
+        report(Some(position), reply);
         notify(Some(position), true, None, "failed".to_string());
 
         let Ok(TranslationEvent::Progress(progress)) = rx.try_recv() else {
@@ -814,7 +813,7 @@ mod tests {
             ),
             (2, 1, 2, 5)
         );
-        assert_eq!(progress.chars, 3);
+        assert_eq!(progress.reply(), reply);
         assert_eq!(progress.stage, TranslationStage::Content);
         let Ok(TranslationEvent::Notice(notice)) = rx.try_recv() else {
             panic!("expected notice event");

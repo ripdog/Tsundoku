@@ -75,6 +75,11 @@ pub mod qobject {
         #[qinvokable]
         fn novel(self: &Backend, key: &QString) -> QString;
 
+        /// The chapters of a novel that jobs are working on right now, by number.
+        #[qinvokable]
+        #[cxx_name = "chaptersInProgress"]
+        fn chapters_in_progress(self: &Backend, key: &QString) -> QString;
+
         /// A chapter for reading.
         #[qinvokable]
         fn reader(
@@ -364,6 +369,10 @@ impl qobject::Backend {
 
     fn novel(&self, novel: &QString) -> QString {
         respond(running().and_then(|app| app.novel(&novel.to_string())))
+    }
+
+    fn chapters_in_progress(&self, novel: &QString) -> QString {
+        respond(running().and_then(|app| app.chapters_in_progress(&novel.to_string())))
     }
 
     fn reader(

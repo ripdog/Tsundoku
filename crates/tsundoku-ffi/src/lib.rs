@@ -188,6 +188,11 @@ impl Tsundoku {
         respond(self.app.novel(&key))
     }
 
+    /// The chapters of a novel that jobs are working on right now, by number.
+    pub fn chapters_in_progress(&self, key: String) -> String {
+        respond(self.app.chapters_in_progress(&key))
+    }
+
     /// A chapter for reading.
     pub fn reader(
         &self,

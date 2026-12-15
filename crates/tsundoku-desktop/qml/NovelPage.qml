@@ -12,6 +12,9 @@ Kirigami.ScrollablePage {
     property var detail: null
     readonly property var novel: detail ? detail.novel : null
     readonly property var position: novel ? novel.position : null
+    /// The chapters jobs are working on: { status, detail } by chapter number.
+    property var activity: ({})
+    property string lastResponse: ""
 
     title: novel ? (novel.translated_title || novel.title || novelKey) : novelKey
 
@@ -25,9 +28,32 @@ Kirigami.ScrollablePage {
     }
 
     function reload() {
-        const value = applicationWindow().unwrap(Backend.novel(novelKey))
-        if (value !== null)
-            detail = value
+        const response = Backend.novel(novelKey)
+        if (response === lastResponse)
+            return
+        const value = applicationWindow().unwrap(response)
+        if (value === null)
+            return
+        lastResponse = response
+        // A new model would put the list back at the top.
+        const offset = list.contentY - list.originY
+        const keepPlace = detail !== null
+        detail = value
+        if (keepPlace) {
+            list.forceLayout()
+            list.contentY = list.originY + offset
+        }
+    }
+
+    function updateActivity() {
+        const response = JSON.parse(Backend.chaptersInProgress(novelKey))
+        if (!response.ok)
+            return
+        const finished = Object.keys(activity).some(number => !(number in response.value))
+        activity = response.value
+        // Show at once that a chapter is translated.
+        if (finished)
+            reload()
     }
 
     actions: [
@@ -75,7 +101,10 @@ Kirigami.ScrollablePage {
         }
     ]
 
-    Component.onCompleted: reload()
+    Component.onCompleted: {
+        reload()
+        updateActivity()
+    }
 
     Timer {
         id: refresh
@@ -85,7 +114,11 @@ Kirigami.ScrollablePage {
 
     Connections {
         target: Backend
-        function onQueueChanged() { if (!refresh.running) refresh.start() }
+        function onQueueChanged() {
+            page.updateActivity()
+            if (!refresh.running)
+                refresh.start()
+        }
         function onLibraryChanged() { page.reload() }
     }
 
@@ -160,6 +193,15 @@ Kirigami.ScrollablePage {
             width: list.width
             spacing: Kirigami.Units.smallSpacing
 
+            // The header lies above row 0 and grows upwards, out of view, as the title
+            // loads; a view at the top goes along to keep it in sight.
+            property real lastHeight: 0
+            onHeightChanged: {
+                if (Math.abs(list.contentY + lastHeight) < 2)
+                    Qt.callLater(list.positionViewAtBeginning)
+                lastHeight = height
+            }
+
             Kirigami.Heading {
                 Layout.fillWidth: true
                 Layout.margins: Kirigami.Units.largeSpacing
@@ -188,16 +230,46 @@ Kirigami.ScrollablePage {
         delegate: Delegates.SubtitleDelegate {
             id: chapterRow
             required property var modelData
+            readonly property var activity: page.activity[modelData.number] || null
             width: ListView.view.width
             highlighted: page.position !== null && page.position.number === modelData.number
             text: modelData.number + ". " + (modelData.translated_title || modelData.title)
             subtitle: (modelData.translated_title ? modelData.title + " · " : "")
-                      + (modelData.translations === 0 ? "Not translated"
+                      + (activity !== null ? activity.status
+                         : modelData.translations === 0 ? "Not translated"
                          : modelData.translations === 1 ? "Translated"
                          : modelData.translations + " translations")
             icon.name: modelData.translations > 0 ? "document-preview" : "document-edit-sign"
             onClicked: applicationWindow().openReader(page.novelKey, modelData.number)
             onPressAndHold: chapterMenu.show(modelData)
+
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.largeSpacing
+
+                Item {
+                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                    implicitHeight: Kirigami.Units.iconSizes.smallMedium
+
+                    Kirigami.Icon {
+                        anchors.fill: parent
+                        visible: chapterRow.activity === null
+                        source: chapterRow.icon.name
+                        selected: chapterRow.highlighted || chapterRow.down
+                    }
+                    Loader {
+                        anchors.fill: parent
+                        active: chapterRow.activity !== null
+                        sourceComponent: Controls.BusyIndicator { padding: 0 }
+                    }
+                }
+                Delegates.TitleSubtitle {
+                    Layout.fillWidth: true
+                    title: chapterRow.text
+                    subtitle: chapterRow.subtitle
+                    selected: chapterRow.highlighted || chapterRow.down
+                    font: chapterRow.font
+                }
+            }
 
             TapHandler {
                 acceptedButtons: Qt.RightButton

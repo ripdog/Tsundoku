@@ -85,14 +85,13 @@ impl JobSpec {
         spec
     }
 
-    /// Whether this job is for the novel at `url` and may translate chapter `number`.
-    pub fn may_translate(&self, url: &str, number: u32) -> bool {
+    /// Whether this job may translate chapter `number` of its novel.
+    pub fn may_translate(&self, number: u32) -> bool {
         let start = self.start.unwrap_or(1);
-        self.url.trim_end_matches('/') == url.trim_end_matches('/')
-            && match self.mode {
-                TranslationMode::Jit => number == start,
-                TranslationMode::All => number >= start && self.end.is_none_or(|end| number <= end),
-            }
+        match self.mode {
+            TranslationMode::Jit => number == start,
+            TranslationMode::All => number >= start && self.end.is_none_or(|end| number <= end),
+        }
     }
 }
 

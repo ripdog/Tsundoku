@@ -60,6 +60,10 @@ data class ChapterItem(
 @Serializable
 data class NovelDetail(val novel: NovelView, val chapters: List<ChapterItem>)
 
+/** What a job is doing about a chapter: "Translating", "part 2 of 3: model is responding, …". */
+@Serializable
+data class ChapterActivity(val status: String, val detail: String)
+
 @Serializable
 data class SourceLine(val index: Int, val text: String)
 
@@ -86,8 +90,8 @@ data class ReaderView(
     @SerialName("translated_title") val translatedTitle: String? = null,
     val paragraphs: List<ParagraphView>,
     val translations: List<TranslationOption>,
-    /** No translation yet, but a job that makes one is running or waiting. */
-    @SerialName("translation_coming") val translationComing: Boolean = false,
+    /** With no translation yet: what the job that makes one is doing, if there is one. */
+    val coming: ChapterActivity? = null,
     val previous: Int? = null,
     val next: Int? = null,
     @SerialName("resume_row") val resumeRow: Int? = null,
@@ -121,6 +125,10 @@ data class JobSpec(
 @Serializable
 data class StatusNotice(val error: Boolean, val message: String)
 
+/** What a busy worker is doing to its chapter. */
+@Serializable
+data class WorkerStatus(val chapter: Int, val detail: String)
+
 @Serializable
 data class JobStatus(
     val phase: String? = null,
@@ -131,7 +139,7 @@ data class JobStatus(
     val total: Int = 0,
     /** How far through the current stage, 0 to 1, counting finished parts of chapters. */
     val progress: Double = 0.0,
-    val workers: Map<String, String> = emptyMap(),
+    val workers: Map<String, WorkerStatus> = emptyMap(),
     val notices: List<StatusNotice> = emptyList(),
     @SerialName("review_file") val reviewFile: String? = null,
     @SerialName("review_error") val reviewError: String? = null,

@@ -6,12 +6,13 @@
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use tsundoku_core::config::TranslationMode;
 use tsundoku_core::job::review::{ReviewFile, ReviewName};
 use tsundoku_core::job::status::JobStatus;
 use tsundoku_core::llm::ProblemKind;
 use tsundoku_core::name_mapping::NamePart;
-use tsundoku_core::queue::QueueEntry;
+use tsundoku_core::queue::{EntryState, QueueEntry};
 use tsundoku_store::{Library, Novel, NovelKey, ReadingPosition, Translation, TranslationId};
 
 /// Parses a novel key in `site:id` form.
@@ -121,6 +122,52 @@ pub fn novels(library: &Library, sort: LibrarySort) -> Result<Vec<NovelView>> {
     Ok(novels)
 }
 
+/// What a job is doing about a chapter.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChapterActivity {
+    /// In a word or two: "Name Scouting", "Translating" or "Waiting".
+    pub status: String,
+    /// More about it: "part 2 of 3: model is responding, …".
+    pub detail: String,
+}
+
+/// The chapters of the novel at `url` that jobs are scouting or translating right now.
+pub fn chapters_in_progress(entries: &[QueueEntry], url: &str) -> BTreeMap<u32, ChapterActivity> {
+    entries
+        .iter()
+        .filter(|entry| entry.state.is_active() && entry.is_for(url))
+        .flat_map(|entry| entry.status.workers.values())
+        .map(|worker| {
+            let activity = ChapterActivity {
+                status: worker.stage.label().to_string(),
+                detail: worker.detail.clone(),
+            };
+            (worker.chapter, activity)
+        })
+        .collect()
+}
+
+/// What is being done to bring the reader a translation of chapter `number` of the
+/// novel at `url`; None if no job that may translate it is running or waiting.
+pub fn coming(entries: &[QueueEntry], url: &str, number: u32) -> Option<ChapterActivity> {
+    if let Some(activity) = chapters_in_progress(entries, url).remove(&number) {
+        return Some(activity);
+    }
+    let entry = entries.iter().find(|entry| {
+        entry.is_under_way() && entry.is_for(url) && entry.spec.may_translate(number)
+    })?;
+    Some(ChapterActivity {
+        status: "Waiting".to_string(),
+        detail: match entry.state {
+            EntryState::NeedsReview => "names need your review".to_string(),
+            EntryState::Running if !entry.status.activity.is_empty() => {
+                entry.status.activity.to_lowercase()
+            }
+            _ => "in the job queue".to_string(),
+        },
+    })
+}
+
 /// A chapter in a novel's chapter list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChapterItem {
@@ -222,8 +269,8 @@ pub struct ReaderView {
     pub paragraphs: Vec<ParagraphView>,
     /// Every translation of the chapter.
     pub translations: Vec<TranslationOption>,
-    /// It has no translation yet, but a job that makes one is running or waiting.
-    pub translation_coming: bool,
+    /// With no translation yet: what the job that makes one is doing, if there is one.
+    pub coming: Option<ChapterActivity>,
     /// Previous chapter with text.
     pub previous: Option<u32>,
     /// Next chapter with text.
@@ -330,7 +377,7 @@ pub fn reader(
         paragraphs,
         translations,
         // The library doesn't know about jobs; the caller does.
-        translation_coming: false,
+        coming: None,
         previous,
         next,
         resume_row,
@@ -668,7 +715,58 @@ pub fn write_review(path: &std::path::Path, rows: &[ReviewRow]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tsundoku_core::job::JobSpec;
+    use tsundoku_core::job::status::{JobStatus, WorkerStage, WorkerStatus};
+    use tsundoku_core::queue::QueueId;
     use tsundoku_store::{NewTranslation, Segment};
+
+    fn entry(spec: JobSpec, state: EntryState) -> QueueEntry {
+        QueueEntry {
+            id: QueueId(1),
+            spec,
+            state,
+            title: None,
+            translated_title: None,
+            problems: BTreeMap::new(),
+            error: None,
+            chapters_downloaded: 0,
+            chapters_translated: 0,
+            status: JobStatus::default(),
+        }
+    }
+
+    #[test]
+    fn says_what_jobs_are_doing_to_chapters() {
+        let mut job = entry(JobSpec::new("https://x/"), EntryState::Running);
+        job.status.activity = "Downloading chapter 4".into();
+        let jobs = |job: &QueueEntry| vec![job.clone()];
+        let waiting = coming(&jobs(&job), "https://x", 2).unwrap();
+        assert_eq!(waiting.status, "Waiting");
+        assert_eq!(waiting.detail, "downloading chapter 4");
+        assert!(chapters_in_progress(&jobs(&job), "https://x").is_empty());
+
+        for (stage, status) in [
+            (WorkerStage::Scouting, "Name Scouting"),
+            (WorkerStage::Translating, "Translating"),
+        ] {
+            let worker = WorkerStatus {
+                chapter: 2,
+                stage,
+                detail: "part 1 of 2: model is preparing to respond".into(),
+            };
+            job.status.workers.insert(0, worker.clone());
+            let activity = coming(&jobs(&job), "https://x", 2).unwrap();
+            assert_eq!(activity.status, status);
+            assert_eq!(activity.detail, worker.detail);
+            let busy = chapters_in_progress(&jobs(&job), "https://x");
+            assert_eq!(busy, BTreeMap::from([(2, activity)]));
+            assert!(chapters_in_progress(&jobs(&job), "https://y").is_empty());
+        }
+
+        job.state = EntryState::Failed;
+        assert_eq!(coming(&jobs(&job), "https://x", 2), None);
+        assert!(chapters_in_progress(&jobs(&job), "https://x").is_empty());
+    }
 
     fn key() -> NovelKey {
         NovelKey::new("syosetu", "n1")

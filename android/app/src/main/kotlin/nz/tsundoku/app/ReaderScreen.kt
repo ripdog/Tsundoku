@@ -404,11 +404,9 @@ fun ReaderScreen(backend: Backend, navigator: Navigator, key: String, number: In
                     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(bottom = 16.dp)) {
                         if (chapterView.paragraphs.isEmpty()) {
                             Text(
-                                if (chapterView.translationComing) {
-                                    "This chapter is being translated. The translation will appear here when it is ready."
-                                } else {
-                                    "This chapter is not translated yet."
-                                },
+                                chapterView.coming?.let {
+                                    "${it.status} · ${it.detail}\nThe translation will appear here when it is ready."
+                                } ?: "This chapter is not translated yet.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(bottom = 16.dp),

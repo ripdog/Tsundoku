@@ -10,6 +10,37 @@ use std::path::PathBuf;
 /// Notices kept per job; older ones are dropped.
 const MAX_NOTICES: usize = 50;
 
+/// What a worker is doing to its chapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerStage {
+    /// Looking for character names.
+    Scouting,
+    /// Translating.
+    Translating,
+}
+
+impl WorkerStage {
+    /// The stage, for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scouting => "Name Scouting",
+            Self::Translating => "Translating",
+        }
+    }
+}
+
+/// What a busy worker is doing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorkerStatus {
+    /// The chapter it is on.
+    pub chapter: u32,
+    /// What it is doing to it.
+    pub stage: WorkerStage,
+    /// How far it has got: "part 2 of 3: model is responding, …".
+    pub detail: String,
+}
+
 /// What a job is doing, for a progress display.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct JobStatus {
@@ -17,6 +48,8 @@ pub struct JobStatus {
     pub phase: Option<JobPhase>,
     /// The novel's original title, once known.
     pub novel_title: Option<String>,
+    /// The novel's address, as the library keeps it, once known.
+    pub novel_url: Option<String>,
     /// The novel's English title, once known.
     pub novel_translated_title: Option<String>,
     /// The latest step, as a sentence.
@@ -32,7 +65,7 @@ pub struct JobStatus {
     #[serde(skip)]
     partial: BTreeMap<u32, f64>,
     /// What each busy worker is doing, by worker slot.
-    pub workers: BTreeMap<usize, String>,
+    pub workers: BTreeMap<usize, WorkerStatus>,
     /// Warnings and errors, oldest first.
     pub notices: Vec<StatusNotice>,
     /// The name review file to edit, while the job waits for a review.
@@ -81,8 +114,9 @@ impl JobStatus {
                     self.total = 0;
                 }
             }
-            JobEvent::NovelFound { title, .. } => {
+            JobEvent::NovelFound { title, url, .. } => {
                 self.novel_title = Some(title.clone());
+                self.novel_url = Some(url.clone());
             }
             JobEvent::ChapterListFetched { chapters: None } => {
                 self.done = 0;
@@ -122,10 +156,14 @@ impl JobStatus {
                     };
                     self.workers.insert(
                         progress.worker,
-                        format!(
-                            "Chapter {}, part {} of {}: {stage}",
-                            progress.chapter, progress.chunk, progress.total_chunks
-                        ),
+                        WorkerStatus {
+                            chapter: progress.chapter,
+                            stage: WorkerStage::Scouting,
+                            detail: format!(
+                                "part {} of {}: {stage}",
+                                progress.chunk, progress.total_chunks
+                            ),
+                        },
                     );
                     self.part(progress.chapter, progress.chunk, progress.total_chunks);
                 }
@@ -161,24 +199,37 @@ impl JobStatus {
             JobEvent::ChaptersLeftForLater { .. } if self.total == 0 => {
                 self.activity = "The rest is translated as you read".to_string();
             }
-            JobEvent::ChapterTranslating { number, .. } => {
+            JobEvent::ChapterTranslating { worker, number, .. } => {
                 self.activity = format!("Translating chapter {number}");
+                self.workers.insert(
+                    *worker,
+                    WorkerStatus {
+                        chapter: *number,
+                        stage: WorkerStage::Translating,
+                        detail: "getting ready".to_string(),
+                    },
+                );
             }
             JobEvent::Translation(TranslationEvent::Progress(progress)) => {
                 if progress.stage == TranslationStage::Idle {
                     self.workers.remove(&progress.worker);
                 } else {
                     let reply = progress.reply().describe();
-                    let line = match progress.stage {
-                        TranslationStage::Title => {
-                            format!("Chapter {}, title: {reply}", progress.chapter)
-                        }
+                    let detail = match progress.stage {
+                        TranslationStage::Title => format!("title: {reply}"),
                         _ => format!(
-                            "Chapter {}, part {} of {}: {reply}",
-                            progress.chapter, progress.chunk, progress.total_chunks
+                            "part {} of {}: {reply}",
+                            progress.chunk, progress.total_chunks
                         ),
                     };
-                    self.workers.insert(progress.worker, line);
+                    self.workers.insert(
+                        progress.worker,
+                        WorkerStatus {
+                            chapter: progress.chapter,
+                            stage: WorkerStage::Translating,
+                            detail,
+                        },
+                    );
                     self.part(progress.chapter, progress.chunk, progress.total_chunks);
                 }
             }
@@ -255,7 +306,11 @@ mod tests {
         status.apply(&JobEvent::Translation(TranslationEvent::Progress(progress)));
         assert_eq!(
             status.workers[&1],
-            "Chapter 5, part 2 of 3: model is preparing to respond"
+            WorkerStatus {
+                chapter: 5,
+                stage: WorkerStage::Translating,
+                detail: "part 2 of 3: model is preparing to respond".to_string(),
+            }
         );
         // One of three parts of one of two chapters is finished.
         assert!((status.progress - 1.0 / 6.0).abs() < 1e-9);
@@ -297,10 +352,11 @@ mod tests {
         progress.chunk = 1;
         progress.total_chunks = 4;
         progress.chars = 2048;
+        progress.chars_per_sec = 85;
         status.apply(&JobEvent::Translation(TranslationEvent::Progress(progress)));
         assert_eq!(
-            status.workers[&0],
-            "Chapter 2, part 1 of 4: model is responding, 2,048 characters received"
+            status.workers[&0].detail,
+            "part 1 of 4: model is responding, 2,048 characters received (85 characters/s)"
         );
     }
 }

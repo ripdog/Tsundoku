@@ -309,7 +309,7 @@ private fun JobCard(job: JobEntry, onAction: (String) -> Unit, onReview: () -> U
                 )
                 job.status.workers.values.forEach {
                     Text(
-                        "• $it",
+                        "• Chapter ${it.chapter}, ${it.detail}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,

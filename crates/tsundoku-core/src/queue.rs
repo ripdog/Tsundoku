@@ -96,6 +96,21 @@ pub struct QueueEntry {
 }
 
 impl QueueEntry {
+    /// Whether the job is for the novel at `url`.
+    pub fn is_for(&self, url: &str) -> bool {
+        let same = |other: &str| other.trim_end_matches('/') == url.trim_end_matches('/');
+        same(&self.spec.url) || self.status.novel_url.as_deref().is_some_and(same)
+    }
+
+    /// Whether the job is running, or waiting its turn, and so will get somewhere
+    /// without the user resuming it.
+    pub fn is_under_way(&self) -> bool {
+        matches!(
+            self.state,
+            EntryState::Waiting | EntryState::Running | EntryState::NeedsReview
+        )
+    }
+
     /// Puts a finished entry back in line.
     fn restart(&mut self) {
         self.state = EntryState::Waiting;
@@ -284,46 +299,34 @@ impl JobQueue {
     /// chapter already. If such a job failed it is tried again; if the user
     /// cancelled it, it stays cancelled. Returns whether a job was started.
     pub fn ensure_chapter(&self, url: &str, number: u32, spec: JobSpec) -> bool {
-        let started =
-            self.shared.change(|data| {
-                if data.entries.iter().any(|entry| {
-                    !entry.state.is_finished() && entry.spec.may_translate(url, number)
-                }) {
-                    return false;
+        let started = self.shared.change(|data| {
+            if data.entries.iter().any(|entry| {
+                !entry.state.is_finished() && entry.is_for(url) && entry.spec.may_translate(number)
+            }) {
+                return false;
+            }
+            // The newest job for just this chapter says how the last try went.
+            match data
+                .entries
+                .iter_mut()
+                .rev()
+                .find(|entry| entry.spec == spec)
+            {
+                Some(entry) if entry.state == EntryState::Cancelled => false,
+                Some(entry) if entry.state == EntryState::Failed => {
+                    entry.restart();
+                    true
                 }
-                // The newest job for just this chapter says how the last try went.
-                match data
-                    .entries
-                    .iter_mut()
-                    .rev()
-                    .find(|entry| entry.spec == spec)
-                {
-                    Some(entry) if entry.state == EntryState::Cancelled => false,
-                    Some(entry) if entry.state == EntryState::Failed => {
-                        entry.restart();
-                        true
-                    }
-                    _ => {
-                        data.push(spec);
-                        true
-                    }
+                _ => {
+                    data.push(spec);
+                    true
                 }
-            });
+            }
+        });
         if started {
             self.shared.wake.notify_one();
         }
         started
-    }
-
-    /// Whether a job that may translate chapter `number` of the novel at `url` is
-    /// running or waiting its turn.
-    pub fn is_coming(&self, url: &str, number: u32) -> bool {
-        self.entries().iter().any(|entry| {
-            matches!(
-                entry.state,
-                EntryState::Waiting | EntryState::Running | EntryState::NeedsReview
-            ) && entry.spec.may_translate(url, number)
-        })
     }
 
     /// Holds a waiting entry, or pauses a running one at the next chapter boundary.

@@ -18,8 +18,9 @@ Kirigami.ScrollablePage {
     /// Showing the original instead of the translation.
     property bool original: false
     property var view: null
-    /// The chapter has no translation yet, but a job is on its way to it.
-    property bool translationComing: false
+    /// With no translation yet: what the job that makes one is doing ({ status, detail }),
+    /// or null if there is no such job.
+    property var coming: null
 
     readonly property bool hasTranslation: view !== null && view.paragraphs.length > 0
     readonly property bool showingOriginal: original || !hasTranslation
@@ -77,7 +78,7 @@ Kirigami.ScrollablePage {
         number = chapter
         view = value
         translationId = value.translation_id || ""
-        translationComing = value.translation_coming
+        coming = value.coming
         if (value.resume_row !== null)
             scrollSoon(value.resume_row, value.resume_fraction)
         else
@@ -100,7 +101,7 @@ Kirigami.ScrollablePage {
             savePosition()
             load(number, "")
         } else {
-            translationComing = response.value.translation_coming
+            coming = response.value.coming
         }
     }
     onIsCurrentPageChanged: checkForTranslation()
@@ -381,14 +382,15 @@ Kirigami.ScrollablePage {
                 Layout.topMargin: Kirigami.Units.largeSpacing
                 visible: page.view !== null && !page.hasTranslation
                 type: Kirigami.MessageType.Information
-                text: page.translationComing
-                      ? "This chapter is being translated. The translation will appear here when it is ready."
+                text: page.coming !== null
+                      ? page.coming.status + " · " + page.coming.detail
+                        + "\nThe translation will appear here when it is ready."
                       : "This chapter is not translated yet."
                 actions: [
                     Kirigami.Action {
                         text: "Translate"
                         icon.name: "languages"
-                        visible: !page.translationComing
+                        visible: page.coming === null
                         enabled: page.view !== null && !!page.view.novel_url
                         onTriggered: page.enqueueChapter(false)
                     }

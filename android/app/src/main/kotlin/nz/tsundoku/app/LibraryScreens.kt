@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,9 +47,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -56,6 +60,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.sample
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -181,6 +189,7 @@ fun NovelScreen(backend: Backend, navigator: Navigator, key: String) {
     val detail = rememberLoader(backend, key, refreshOn = setOf(Change.Library)) {
         call<NovelDetail> { novel(key) }
     }
+    val activity = rememberChapterActivity(backend, key, onFinished = detail::reload)
     val (scope, snackbar) = rememberActions()
     var draft by remember { mutableStateOf<JobDraft?>(null) }
     var overflow by remember { mutableStateOf(false) }
@@ -262,10 +271,14 @@ fun NovelScreen(backend: Backend, navigator: Navigator, key: String) {
                                 onClick = { navigator.push(Screen.Reader(key, chapter.number)) },
                             ),
                             leadingContent = {
-                                Icon(
-                                    if (chapter.translations > 0) Icons.Outlined.Description else Icons.Outlined.EditNote,
-                                    contentDescription = null,
-                                )
+                                if (chapter.number in activity) {
+                                    CircularProgressIndicator(Modifier.size(24.dp).padding(2.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(
+                                        if (chapter.translations > 0) Icons.Outlined.Description else Icons.Outlined.EditNote,
+                                        contentDescription = null,
+                                    )
+                                }
                             },
                             headlineContent = {
                                 Text("${chapter.number}. ${chapter.translatedTitle ?: chapter.title}", maxLines = 2)
@@ -274,7 +287,7 @@ fun NovelScreen(backend: Backend, navigator: Navigator, key: String) {
                                 Text(
                                     listOfNotNull(
                                         chapter.title.takeIf { chapter.translatedTitle != null },
-                                        when (chapter.translations) {
+                                        activity[chapter.number]?.status ?: when (chapter.translations) {
                                             0 -> "Not translated"
                                             1 -> "Translated"
                                             else -> "${chapter.translations} translations"
@@ -305,6 +318,31 @@ fun NovelScreen(backend: Backend, navigator: Navigator, key: String) {
         }
     }
     draft?.let { JobDraftDialog(it, backend, scope, snackbar) { draft = null } }
+}
+
+/**
+ * What jobs are doing to the chapters of novel [key] right now, by chapter number.
+ * Calls [onFinished] when they are done with one.
+ */
+@OptIn(FlowPreview::class)
+@Composable
+private fun rememberChapterActivity(backend: Backend, key: String, onFinished: () -> Unit): Map<Int, ChapterActivity> {
+    var activity by remember(key) { mutableStateOf(emptyMap<Int, ChapterActivity>()) }
+    val finished by rememberUpdatedState(onFinished)
+    LaunchedEffect(backend, key) {
+        backend.events
+            .filter { it == Change.Queue }
+            .sample(500)
+            .onStart { emit(Change.Queue) }
+            .collect {
+                val now = runCatching { backend.call<Map<Int, ChapterActivity>> { chaptersInProgress(key) } }
+                    .getOrNull() ?: return@collect
+                val done = activity.keys.any { it !in now }
+                activity = now
+                if (done) finished()
+            }
+    }
+    return activity
 }
 
 /** Opens a novel from the library: its chapter list, or with only one chapter, that chapter

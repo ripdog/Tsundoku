@@ -11,6 +11,7 @@ pub mod views;
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use tsundoku_core::config::{Config, PromptsConfig, TranslationMode};
@@ -194,6 +195,21 @@ impl App {
         self.library(|library| views::novel(library, &key))
     }
 
+    /// The chapters of a novel that jobs are scouting or translating right now, by
+    /// number. Apart from [`App::novel`], since it changes many times a second.
+    pub fn chapters_in_progress(&self, key: &str) -> Result<BTreeMap<u32, views::ChapterActivity>> {
+        let entries = self.queue.entries();
+        if !entries.iter().any(|entry| entry.state.is_active()) {
+            return Ok(BTreeMap::new());
+        }
+        let key = views::parse_key(key)?;
+        let novel = self.library(|library| library.novel(&key))?;
+        Ok(novel
+            .and_then(|novel| novel.source_url)
+            .map(|url| views::chapters_in_progress(&entries, &url))
+            .unwrap_or_default())
+    }
+
     /// A chapter for reading; `translation` picks one (default: the preferred one).
     pub fn reader(
         &self,
@@ -206,11 +222,11 @@ impl App {
         let translation = optional(translation);
         let mut view =
             self.library(|library| views::reader(library, &key, number, translation, original))?;
-        view.translation_coming = view.translations.is_empty()
-            && view
-                .novel_url
-                .as_deref()
-                .is_some_and(|url| self.queue.is_coming(url, number));
+        if view.translations.is_empty()
+            && let Some(url) = &view.novel_url
+        {
+            view.coming = views::coming(&self.queue.entries(), url, number);
+        }
         Ok(view)
     }
 

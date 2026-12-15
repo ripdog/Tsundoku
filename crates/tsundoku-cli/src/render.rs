@@ -403,7 +403,7 @@ fn render_translation_stats(
     stats: &HashMap<usize, TranslationProgress>,
     workers: usize,
 ) {
-    let mut aggregate = 0.0;
+    let mut aggregate = 0;
     let mut worker_parts = Vec::new();
 
     for worker in 1..=workers {
@@ -440,12 +440,7 @@ fn render_translation_stats(
                 ));
             }
             TranslationStage::Content => {
-                let speed = if stat.elapsed_secs > 0.0 {
-                    stat.chars as f64 / stat.elapsed_secs
-                } else {
-                    0.0
-                };
-                aggregate += speed;
+                aggregate += stat.chars_per_sec;
                 worker_parts.push(format!(
                     "{}: ch{} {}/{} {} chars {}",
                     label,
@@ -453,7 +448,10 @@ fn render_translation_stats(
                     stat.chunk,
                     stat.total_chunks,
                     thousands(stat.chars),
-                    console.style(&format!("{:.0} ch/s", speed), &[Style::Green, Style::Bold])
+                    console.style(
+                        &format!("{} ch/s", thousands(stat.chars_per_sec)),
+                        &[Style::Green, Style::Bold]
+                    )
                 ));
             }
         }
@@ -461,7 +459,7 @@ fn render_translation_stats(
 
     let info = console.label("INFO", Style::Blue);
     let aggregate = console.style(
-        &format!("{:.0} ch/s", aggregate),
+        &format!("{} ch/s", thousands(aggregate)),
         &[Style::Green, Style::Bold],
     );
 
@@ -490,7 +488,11 @@ fn render_name_scout_stats(
                     NameScoutStatus::Scouting => String::new(),
                     NameScoutStatus::Waiting if stat.reply.reply_chars > 0 => format!(
                         " {}",
-                        console.muted(&format!("{} chars", thousands(stat.reply.reply_chars)))
+                        console.muted(&format!(
+                            "{} chars {} ch/s",
+                            thousands(stat.reply.reply_chars),
+                            thousands(stat.reply.chars_per_sec)
+                        ))
                     ),
                     NameScoutStatus::Waiting if stat.reply.thinking_chars > 0 => {
                         format!(" {}", console.muted("thinking"))

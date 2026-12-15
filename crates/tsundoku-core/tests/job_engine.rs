@@ -1129,8 +1129,9 @@ async fn the_next_chapter_is_queued_once_and_translated_without_review() {
     );
     harness.queue.enqueue(jit_spec());
     // The first job covers chapter 1 and no other.
-    assert!(harness.queue.is_coming(NOVEL_URL, 1));
-    assert!(!harness.queue.is_coming(NOVEL_URL, 2));
+    let first = &harness.queue.entries()[0];
+    assert!(first.is_for("fake://novel/n1/") && !first.is_for("fake://novel/n2"));
+    assert!(first.spec.may_translate(1) && !first.spec.may_translate(2));
     harness
         .until(|entries| state(entries, 0) == EntryState::Done)
         .await;
@@ -1182,7 +1183,7 @@ async fn the_next_chapter_is_tried_again_after_failing_but_not_after_a_cancel() 
     let id = harness.queue.enqueue(third.clone());
     harness.queue.pause(id);
     assert!(!harness.queue.ensure_chapter(NOVEL_URL, 3, third.clone()));
-    assert!(!harness.queue.is_coming(NOVEL_URL, 3));
+    assert!(!harness.queue.entries()[1].is_under_way());
     harness.queue.cancel(id);
     assert!(!harness.queue.ensure_chapter(NOVEL_URL, 3, third));
     assert_eq!(harness.queue.entries().len(), 2);
@@ -1192,7 +1193,5 @@ async fn the_next_chapter_is_tried_again_after_failing_but_not_after_a_cancel() 
 async fn jobs_queued_before_jit_existed_still_translate_everything() {
     let spec: JobSpec = serde_json::from_str(&format!(r#"{{"url": "{NOVEL_URL}"}}"#)).unwrap();
     assert_eq!(spec.mode, TranslationMode::All);
-    assert!(spec.may_translate(NOVEL_URL, 40));
-    assert!(spec.may_translate("fake://novel/n1/", 40));
-    assert!(!spec.may_translate("fake://novel/n2", 40));
+    assert!(spec.may_translate(40));
 }

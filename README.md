@@ -15,7 +15,7 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Persistent name mapping with vote-based consensus
 - Incremental progress saving and resume capability
 - Streaming translation and name scouting with real-time progress: what the model is doing,
-  characters received, and a count of problems met (network errors, refusals and so on)
+  characters received and how fast, and a count of problems met (network errors, refusals and so on)
 - Desktop app (Linux, Qt/Kirigami): a library sorted by last translated, date added, last
   read or title; a reader that flips between the translation and the original at the same
   place, with scrolling keys and middle-click autoscroll; a job queue with in-app name review; and settings

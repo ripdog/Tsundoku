@@ -16,13 +16,16 @@ pub struct ReplyProgress {
     pub thinking_chars: usize,
     /// Characters of the answer received.
     pub reply_chars: usize,
+    /// How fast the thinking, or once it has begun the answer, is arriving, in
+    /// characters per second. 0 until there is enough to measure.
+    pub chars_per_sec: usize,
 }
 
 impl ReplyProgress {
     /// What the model is doing, for a progress line: "model is responding, 1,234
-    /// characters received".
+    /// characters received (56 characters/s)".
     pub fn describe(&self) -> String {
-        if self.reply_chars > 0 {
+        let mut text = if self.reply_chars > 0 {
             format!(
                 "model is responding, {} characters received",
                 thousands(self.reply_chars)
@@ -33,8 +36,51 @@ impl ReplyProgress {
                 thousands(self.thinking_chars)
             )
         } else {
-            "model is preparing to respond".to_string()
+            return "model is preparing to respond".to_string();
+        };
+        if self.chars_per_sec > 0 {
+            text.push_str(&format!(
+                " ({} characters/s)",
+                thousands(self.chars_per_sec)
+            ));
         }
+        text
+    }
+}
+
+/// Measures how fast a reply arrives, from its first characters on, so the wait
+/// before them doesn't count. Starts over when the model goes from thinking to answering.
+#[derive(Default)]
+struct Speedometer {
+    answering: bool,
+    /// When the first characters came, and how many they were.
+    first: Option<(Instant, usize)>,
+}
+
+impl Speedometer {
+    /// Characters per second as of `now`, or 0 while it is too early to tell.
+    fn measure(&mut self, progress: &ReplyProgress, now: Instant) -> usize {
+        let answering = progress.reply_chars > 0;
+        if answering != self.answering {
+            *self = Self {
+                answering,
+                first: None,
+            };
+        }
+        let chars = if answering {
+            progress.reply_chars
+        } else {
+            progress.thinking_chars
+        };
+        if chars == 0 {
+            return 0;
+        }
+        let (start, before) = *self.first.get_or_insert((now, chars));
+        let elapsed = now.duration_since(start);
+        if elapsed < PROGRESS_INTERVAL {
+            return 0;
+        }
+        ((chars - before) as f64 / elapsed.as_secs_f64()).round() as usize
     }
 }
 
@@ -135,6 +181,7 @@ pub(crate) async fn stream_chat(
 
     let mut answer = String::new();
     let mut progress = ReplyProgress::default();
+    let mut speedometer = Speedometer::default();
     let mut last_report = Instant::now();
     let mut stream = response.bytes_stream();
     let mut buffer = Vec::new();
@@ -181,6 +228,7 @@ pub(crate) async fn stream_chat(
                     answer.push_str(&content);
                 }
             }
+            progress.chars_per_sec = speedometer.measure(&progress, Instant::now());
             if last_report.elapsed() >= PROGRESS_INTERVAL {
                 on_progress(progress);
                 last_report = Instant::now();
@@ -209,6 +257,32 @@ mod tests {
             progress.describe(),
             "model is responding, 1,234,567 characters received"
         );
+        progress.chars_per_sec = 1050;
+        assert_eq!(
+            progress.describe(),
+            "model is responding, 1,234,567 characters received (1,050 characters/s)"
+        );
+    }
+
+    #[test]
+    fn measures_speed_from_the_first_characters_of_each_stage() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut meter = Speedometer::default();
+        let mut progress = ReplyProgress::default();
+        assert_eq!(meter.measure(&progress, at(0)), 0);
+        // Ten seconds of waiting don't count.
+        progress.thinking_chars = 40;
+        assert_eq!(meter.measure(&progress, at(10_000)), 0);
+        progress.thinking_chars = 50;
+        assert_eq!(meter.measure(&progress, at(10_100)), 0, "too early to tell");
+        progress.thinking_chars = 240;
+        assert_eq!(meter.measure(&progress, at(12_000)), 100);
+        // The answer is measured on its own.
+        progress.reply_chars = 5;
+        assert_eq!(meter.measure(&progress, at(13_000)), 0);
+        progress.reply_chars = 65;
+        assert_eq!(meter.measure(&progress, at(15_000)), 30);
     }
 
     #[test]
