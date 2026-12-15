@@ -17,7 +17,7 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
   characters received, and a count of problems met (network errors, refusals and so on)
 - Desktop app (Linux, Qt/Kirigami): a library sorted by last translated, date added, last
   read or title; a reader that flips between the translation and the original at the same
-  place; a job queue with in-app name review; and settings
+  place, with scrolling keys and middle-click autoscroll; a job queue with in-app name review; and settings
 - Android app (Android 13+, phone and tablet) with the same library, reader, jobs, name
   review and settings; jobs run in the background with a notification
 - Sync between devices through your own relay, end-to-end encrypted with post-quantum

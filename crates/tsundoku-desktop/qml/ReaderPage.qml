@@ -79,6 +79,8 @@ Kirigami.ScrollablePage {
             scrollSoon(value.resume_row, value.resume_fraction)
         else
             scrollSoon(0, 0)
+        // So the scrolling keys work at once, whatever was clicked to get here.
+        list.forceActiveFocus()
     }
 
     function goTo(chapter) {
@@ -109,11 +111,63 @@ Kirigami.ScrollablePage {
             list.contentY = item.y + fraction * item.height
     }
 
+    /// Stops the movement a key started.
+    function stopGliding() {
+        glide.stop()
+        endHolder.stop()
+    }
+
+    /// Stops any scrolling under way.
+    function stopScrolling() {
+        stopGliding()
+        autoScroller.stop()
+    }
+
     function scrollSoon(row, fraction) {
+        stopScrolling()
         pendingScroll = { row: row, fraction: fraction }
         scrollTimer.restart()
     }
     property var pendingScroll: null
+
+    /// Keeps `y` between the top and the bottom of the chapter.
+    function clampY(y) {
+        const bottom = list.originY + list.contentHeight - list.height
+        return Math.max(list.originY, Math.min(bottom, y))
+    }
+
+    /// Scrolls smoothly by `delta` pixels. Further presses in the same direction
+    /// add to what is left of the movement.
+    function scrollBy(delta) {
+        const left = glide.running ? glide.to - list.contentY : 0
+        const from = left * delta > 0 ? glide.to : list.contentY
+        stopGliding()
+        glide.from = list.contentY
+        glide.to = clampY(from + delta)
+        glide.start()
+    }
+
+    /// Handles the keys that scroll. Returns whether `event` was one.
+    function scrollKey(event) {
+        const modifiers = event.modifiers & ~Qt.KeypadModifier
+        const space = event.key === Qt.Key_Space
+        if (modifiers !== Qt.NoModifier && !(space && modifiers === Qt.ShiftModifier))
+            return false
+        const line = prefs.fontSize * prefs.lineHeight
+        // Two lines stay in view, to keep the reader's place.
+        const screen = Math.max(list.height / 2, list.height - line * 2)
+        switch (event.key) {
+        case Qt.Key_Up: scrollBy(-line * 3); break
+        case Qt.Key_Down: scrollBy(line * 3); break
+        case Qt.Key_PageUp: scrollBy(-screen); break
+        case Qt.Key_PageDown: scrollBy(screen); break
+        case Qt.Key_Space: scrollBy(modifiers === Qt.ShiftModifier ? -screen : screen); break
+        case Qt.Key_Home: stopGliding(); list.positionViewAtBeginning(); break
+        case Qt.Key_End: stopGliding(); endHolder.restart(); break
+        default: return false
+        }
+        return true
+    }
 
     function savePosition() {
         if (view === null || rows.length === 0)
@@ -231,6 +285,45 @@ Kirigami.ScrollablePage {
         reuseItems: false
         onContentYChanged: saveTimer.restart()
 
+        // These come before the list's own keys, which move between rows.
+        Keys.onPressed: event => {
+            const wasAutoScrolling = autoScroller.active
+            autoScroller.stop()
+            event.accepted = page.scrollKey(event)
+                             || (wasAutoScrolling && event.key === Qt.Key_Escape)
+        }
+
+        NumberAnimation {
+            id: glide
+            target: list
+            property: "contentY"
+            duration: Kirigami.Units.longDuration
+            easing.type: Easing.OutCubic
+        }
+
+        // Paragraphs get their real height only once they are shown, which pushes
+        // the end further away; this stays at it until they have.
+        FrameAnimation {
+            id: endHolder
+            onTriggered: {
+                list.positionViewAtEnd()
+                if (currentFrame >= 10)
+                    stop()
+            }
+        }
+
+        AutoScroller {
+            id: autoScroller
+            flickable: list
+            onStarted: {
+                page.stopGliding()
+                if (!list.activeFocus)
+                    list.forceActiveFocus()
+            }
+            onWheelTurned: page.stopGliding()
+            onScrolled: delta => list.contentY = page.clampY(list.contentY + delta)
+        }
+
         readonly property real columnWidth: Math.min(width - Kirigami.Units.gridUnit * 4,
                                                      prefs.fontSize * prefs.columnWidth)
 
@@ -304,6 +397,8 @@ Kirigami.ScrollablePage {
                 anchors.rightMargin: Kirigami.Units.smallSpacing
                 anchors.top: column.top
                 visible: !page.showingOriginal && (hover.hovered || paragraph.expanded)
+                // A click must not leave Space toggling this instead of scrolling.
+                focusPolicy: Qt.TabFocus
                 text: "原"
                 checkable: true
                 checked: paragraph.expanded
@@ -358,13 +453,23 @@ Kirigami.ScrollablePage {
                 text: "Previous Chapter"
                 icon.name: "go-previous"
                 visible: page.view !== null && page.view.previous !== null
-                onClicked: page.goTo(page.view.previous)
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    // Space scrolls the new chapter instead of pressing this again.
+                    focus = false
+                    page.goTo(page.view.previous)
+                }
             }
             Controls.Button {
                 text: "Next Chapter"
                 icon.name: "go-next"
                 visible: page.view !== null && page.view.next !== null
-                onClicked: page.goTo(page.view.next)
+                focusPolicy: Qt.TabFocus
+                onClicked: {
+                    // Space scrolls the new chapter instead of pressing this again.
+                    focus = false
+                    page.goTo(page.view.next)
+                }
             }
             Item { Layout.fillWidth: true }
         }
