@@ -163,6 +163,8 @@ impl Tsundoku {
         let app = App::start(AppSetup {
             on_queue,
             on_sync,
+            // The Android app doesn't show the dictionary yet.
+            on_dictionary: Reporter::new(|()| {}),
             keys,
         })?;
         Ok(Arc::new(Self {

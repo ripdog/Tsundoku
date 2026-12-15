@@ -60,6 +60,11 @@ pub mod qobject {
         #[cxx_name = "settingsChanged"]
         fn settings_changed(self: Pin<&mut Backend>);
 
+        /// There is something new to say about the dictionary.
+        #[qsignal]
+        #[cxx_name = "dictionaryChanged"]
+        fn dictionary_changed(self: Pin<&mut Backend>);
+
         /// A sync task finished: `task` names it, `result` is a JSON response.
         #[qsignal]
         #[cxx_name = "syncTaskFinished"]
@@ -101,6 +106,25 @@ pub mod qobject {
             row: i32,
             fraction: f64,
         ) -> QString;
+
+        /// Finds the word at `offset` in `text`; null if there is none.
+        #[qinvokable]
+        #[cxx_name = "lookUp"]
+        fn look_up(self: &Backend, text: &QString, offset: i32) -> QString;
+
+        /// Whether the dictionary is installed, and what an install is doing.
+        #[qinvokable]
+        fn dictionary(self: &Backend) -> QString;
+
+        /// Starts installing the dictionary, or its latest version.
+        #[qinvokable]
+        #[cxx_name = "installDictionary"]
+        fn install_dictionary(self: &Backend) -> QString;
+
+        /// Deletes the dictionary.
+        #[qinvokable]
+        #[cxx_name = "removeDictionary"]
+        fn remove_dictionary(self: &Backend) -> QString;
 
         /// Tells the app that the reader opened a chapter, which may start
         /// translating the next one.
@@ -292,6 +316,13 @@ pub fn notify_queue(_event: QueueEvent) {
     }
 }
 
+/// Tells QML there is something new to say about the dictionary.
+pub fn notify_dictionary(_: ()) {
+    if let Some(thread) = QT_THREAD.get() {
+        let _ = thread.queue(|backend| backend.dictionary_changed());
+    }
+}
+
 /// Tells QML about sync: status changes, and changes arriving from other devices.
 pub fn notify_sync(event: tsundoku_sync::SyncEvent) {
     let Some(thread) = QT_THREAD.get() else {
@@ -369,6 +400,25 @@ impl qobject::Backend {
 
     fn novel(&self, novel: &QString) -> QString {
         respond(running().and_then(|app| app.novel(&novel.to_string())))
+    }
+
+    fn look_up(&self, text: &QString, offset: i32) -> QString {
+        respond(running().and_then(|app| {
+            let offset = usize::try_from(offset)?;
+            app.dictionary().lookup(&text.to_string(), offset)
+        }))
+    }
+
+    fn dictionary(&self) -> QString {
+        respond(running().map(|app| app.dictionary().view()))
+    }
+
+    fn install_dictionary(&self) -> QString {
+        respond(running().map(App::install_dictionary))
+    }
+
+    fn remove_dictionary(&self) -> QString {
+        respond(running().and_then(|app| app.dictionary().remove()))
     }
 
     fn chapters_in_progress(&self, novel: &QString) -> QString {

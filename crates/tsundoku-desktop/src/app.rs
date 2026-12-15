@@ -8,11 +8,11 @@ use tsundoku_sync::engine::SyncListener;
 
 static APP: OnceLock<Result<App, String>> = OnceLock::new();
 
-/// Starts the app. `on_queue` hears about every queue change and `on_sync`
-/// about sync. A failure is kept and reported by [`get`], so the UI can show it.
-pub fn start(on_queue: Reporter<QueueEvent>, on_sync: SyncListener) {
+/// Starts the app. `on_queue` hears about every queue change, `on_sync`
+/// about sync and `on_dictionary` about the dictionary. A failure is kept and reported by [`get`], so the UI can show it.
+pub fn start(on_queue: Reporter<QueueEvent>, on_sync: SyncListener, on_dictionary: Reporter<()>) {
     APP.get_or_init(|| {
-        AppSetup::desktop(on_queue, on_sync)
+        AppSetup::desktop(on_queue, on_sync, on_dictionary)
             .and_then(App::start)
             .map_err(|error| format!("{error:#}"))
     });

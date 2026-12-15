@@ -23,6 +23,7 @@ fn main() {
     app::start(
         Reporter::new(bridge::notify_queue),
         std::sync::Arc::new(bridge::notify_sync),
+        Reporter::new(bridge::notify_dictionary),
     );
 
     let mut engine = QQmlApplicationEngine::new();

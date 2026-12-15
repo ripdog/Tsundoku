@@ -3783,8 +3783,10 @@ dependencies = [
  "tempfile",
  "tokio",
  "tsundoku-core",
+ "tsundoku-dict",
  "tsundoku-store",
  "tsundoku-sync",
+ "wiremock",
  "zeroize",
 ]
 

@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 tsundoku-core.workspace = true
+tsundoku-dict.workspace = true
 tsundoku-store.workspace = true
 tsundoku-sync.workspace = true
 
@@ -18,3 +19,4 @@ zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+wiremock.workspace = true

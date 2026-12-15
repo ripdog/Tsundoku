@@ -6,6 +6,7 @@
 
 #![warn(missing_docs)]
 
+pub mod dictionary;
 pub mod sync;
 pub mod views;
 
@@ -23,6 +24,7 @@ use tsundoku_store::{Library, NovelKey, SharedLibrary, TranslationId};
 use tsundoku_sync::KeyStore;
 use tsundoku_sync::engine::SyncListener;
 
+pub use dictionary::AppDictionary;
 pub use sync::AppSync;
 
 /// What the app needs from its platform.
@@ -31,16 +33,23 @@ pub struct AppSetup {
     pub on_queue: Reporter<QueueEvent>,
     /// Hears about sync status and changes from other devices.
     pub on_sync: SyncListener,
+    /// Hears when there is something new to say about the dictionary.
+    pub on_dictionary: Reporter<()>,
     /// Where sync keys are kept.
     pub keys: KeyStore,
 }
 
 impl AppSetup {
     /// The setup for a desktop: sync keys in the OS keyring (or a file).
-    pub fn desktop(on_queue: Reporter<QueueEvent>, on_sync: SyncListener) -> Result<Self> {
+    pub fn desktop(
+        on_queue: Reporter<QueueEvent>,
+        on_sync: SyncListener,
+        on_dictionary: Reporter<()>,
+    ) -> Result<Self> {
         Ok(Self {
             on_queue,
             on_sync,
+            on_dictionary,
             keys: KeyStore::new(Config::config_dir()?),
         })
     }
@@ -52,6 +61,7 @@ pub struct App {
     library: SharedLibrary,
     queue: JobQueue,
     sync: AppSync,
+    dictionary: AppDictionary,
 }
 
 /// What a job action does.
@@ -135,6 +145,10 @@ impl App {
             .context("Failed to start the async runtime")?;
         // The queue belongs to this device, so it lives beside the library.
         let queue_path = library_path.with_file_name("queue.json");
+        let dictionary = AppDictionary::new(
+            library_path.with_file_name("dictionaries"),
+            setup.on_dictionary,
+        );
         let (queue, sync) = {
             let _runtime = runtime.enter();
             let queue = JobQueue::open(QueueSetup::new(
@@ -150,6 +164,7 @@ impl App {
             library,
             queue,
             sync,
+            dictionary,
         })
     }
 
@@ -167,6 +182,17 @@ impl App {
     /// Sync.
     pub fn sync(&self) -> &AppSync {
         &self.sync
+    }
+
+    /// The dictionary.
+    pub fn dictionary(&self) -> &AppDictionary {
+        &self.dictionary
+    }
+
+    /// Starts downloading and installing the dictionary, or the latest version of it.
+    pub fn install_dictionary(&self) {
+        let dictionary = self.dictionary.clone();
+        self.spawn(async move { dictionary.install().await });
     }
 
     /// The job queue.
