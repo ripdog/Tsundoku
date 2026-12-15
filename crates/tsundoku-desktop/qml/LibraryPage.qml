@@ -167,6 +167,8 @@ Kirigami.ScrollablePage {
         id: list
         model: page.shown
 
+        LineWheelHandler { flickable: list }
+
         delegate: Delegates.SubtitleDelegate {
             id: row
             required property var modelData

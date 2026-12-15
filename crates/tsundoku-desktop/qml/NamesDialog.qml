@@ -29,6 +29,8 @@ Kirigami.Dialog {
         model: dialog.names
         clip: true
 
+        LineWheelHandler { flickable: list }
+
         header: Controls.Label {
             width: list.width
             padding: Kirigami.Units.largeSpacing

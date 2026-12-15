@@ -60,6 +60,16 @@ Kirigami.ScrollablePage {
 
     readonly property string fontFamily: prefs.fontFamily || Kirigami.Theme.defaultFont.family
 
+    FontMetrics {
+        id: textMetrics
+        font.family: page.fontFamily
+        font.pixelSize: prefs.fontSize
+    }
+    /// The height of a line of the chapter's text, which is laid out with the font's
+    /// ascent and descent rounded up to whole pixels.
+    readonly property real textLineHeight: (Math.ceil(textMetrics.ascent) + Math.ceil(textMetrics.descent))
+                                           * prefs.lineHeight
+
     function escapeHtml(text) {
         return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     }
@@ -176,12 +186,13 @@ Kirigami.ScrollablePage {
         const space = event.key === Qt.Key_Space
         if (modifiers !== Qt.NoModifier && !(space && modifiers === Qt.ShiftModifier))
             return false
-        const line = prefs.fontSize * prefs.lineHeight
+        const line = textLineHeight
+        const step = line * Qt.styleHints.wheelScrollLines
         // Two lines stay in view, to keep the reader's place.
         const screen = Math.max(list.height / 2, list.height - line * 2)
         switch (event.key) {
-        case Qt.Key_Up: scrollBy(-line * 3); break
-        case Qt.Key_Down: scrollBy(line * 3); break
+        case Qt.Key_Up: scrollBy(-step); break
+        case Qt.Key_Down: scrollBy(step); break
         case Qt.Key_PageUp: scrollBy(-screen); break
         case Qt.Key_PageDown: scrollBy(screen); break
         case Qt.Key_Space: scrollBy(modifiers === Qt.ShiftModifier ? -screen : screen); break
@@ -346,6 +357,11 @@ Kirigami.ScrollablePage {
                 if (currentFrame >= 10)
                     stop()
             }
+        }
+
+        LineWheelHandler {
+            flickable: list
+            lineHeight: page.textLineHeight
         }
 
         AutoScroller {

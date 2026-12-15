@@ -189,6 +189,8 @@ Kirigami.ScrollablePage {
         id: list
         model: page.detail ? page.detail.chapters : []
 
+        LineWheelHandler { flickable: list }
+
         header: ColumnLayout {
             width: list.width
             spacing: Kirigami.Units.smallSpacing
