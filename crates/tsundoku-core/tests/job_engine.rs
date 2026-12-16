@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tsundoku_core::config::{ApiConfig, Config};
 use tsundoku_core::error::ScraperError;
-use tsundoku_core::job::{self, JobError, JobEvent, JobEvents, JobSpec, ScoutSkipReason};
+use tsundoku_core::job::{
+    self, JobError, JobEvent, JobEvents, JobSpec, ScoutLimit, ScoutSkipReason,
+};
 use tsundoku_core::scrapers::{ChapterInfo, ChapterList, NovelInfo, Scraper, ScraperRegistry};
 use tsundoku_store::{Library, NovelKey, SharedLibrary};
 use wiremock::matchers::{method, path};
@@ -615,6 +617,60 @@ async fn story_folder_not_in_library_must_be_imported_first() {
     assert!(error.to_string().contains("tsundoku import"));
     assert_eq!(scraper.downloads.load(Ordering::SeqCst), 0);
     assert!(translator.received_requests().await.unwrap().is_empty());
+}
+
+/// Runs a job without a name review; returns its events and the chapters scouted so far.
+async fn scouted_after(
+    root: &Path,
+    config: &Config,
+    scraper: &FakeScraper,
+    limit: ScoutLimit,
+) -> (Vec<JobEvent>, Vec<u32>) {
+    let mut spec = JobSpec::new(NOVEL_URL);
+    spec.scout.review = false;
+    spec.scout.limit = limit;
+    let (handle, mut events) = start(root, config.clone(), scraper, spec);
+    let events = drain(&mut events).await;
+    handle.wait().await.unwrap();
+    let covered = open_library(root).scout_coverage(&novel_key()).unwrap();
+    (events, covered.into_iter().collect())
+}
+
+#[tokio::test]
+async fn new_chapters_keep_to_the_scout_limit_the_novel_was_added_with() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scout = scout_api().await;
+    let config = config(root.path(), &translator, Some(&scout));
+    let mut scraper = two_chapters();
+
+    let (_, scouted) = scouted_after(root.path(), &config, &scraper, ScoutLimit::Through(1)).await;
+    assert_eq!(scouted, [1]);
+
+    // A later job says nothing about a limit: the new chapter is translated, not scouted.
+    scraper.chapters.push(("第三章", "太郎は寝た。"));
+    let (events, scouted) =
+        scouted_after(root.path(), &config, &scraper, ScoutLimit::Remembered).await;
+    assert_eq!(scouted, [1]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        JobEvent::ScoutSkipped(ScoutSkipReason::PastLimit { limit: 1 })
+    )));
+    let library = open_library(root.path());
+    assert_eq!(library.translations(&novel_key(), 3).unwrap().len(), 1);
+    assert_eq!(library.scout_limit(&novel_key()).unwrap(), Some(1));
+
+    // A job that looks for no names leaves the limit alone.
+    let mut spec = spec_without_scout();
+    spec.scout.limit = ScoutLimit::Lifted;
+    let (handle, mut events) = start(root.path(), config.clone(), &scraper, spec);
+    drain(&mut events).await;
+    handle.wait().await.unwrap();
+    assert_eq!(library.scout_limit(&novel_key()).unwrap(), Some(1));
+
+    let (_, scouted) = scouted_after(root.path(), &config, &scraper, ScoutLimit::Lifted).await;
+    assert_eq!(scouted, [1, 2, 3]);
+    assert_eq!(library.scout_limit(&novel_key()).unwrap(), None);
 }
 
 #[tokio::test]

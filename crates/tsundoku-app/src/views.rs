@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tsundoku_core::config::TranslationMode;
+use tsundoku_core::job::ScoutLimit;
 use tsundoku_core::job::review::{ReviewFile, ReviewName};
 use tsundoku_core::job::status::JobStatus;
 use tsundoku_core::llm::ProblemKind;
@@ -53,6 +54,8 @@ pub struct NovelView {
     pub translated_ms: Option<u64>,
     /// When it was last read.
     pub read_ms: Option<u64>,
+    /// The last chapter jobs look for names in, if limited.
+    pub scout_limit: Option<u32>,
 }
 
 fn novel_view(library: &Library, novel: Novel) -> Result<NovelView> {
@@ -68,6 +71,7 @@ fn novel_view(library: &Library, novel: Novel) -> Result<NovelView> {
         added_ms: activity.added_ms,
         translated_ms: activity.translated_ms,
         read_ms: activity.read_ms,
+        scout_limit: library.scout_limit(&novel.key)?,
         key: novel.key.to_string(),
         site: novel.key.site.clone(),
         source_id: novel.key.source_id.clone(),
@@ -633,9 +637,10 @@ pub struct JobRequest {
     /// Translate chapters again even if already translated.
     #[serde(default)]
     pub retranslate: bool,
-    /// Only look for names in chapters up to this one.
+    /// Only look for names in chapters up to this one, now and in later jobs for the
+    /// novel. 0 lifts the limit; without a number, the novel keeps the one it has.
     #[serde(default)]
-    pub scout_limit: Option<u32>,
+    pub scout_limit: ScoutLimit,
 }
 
 fn yes() -> bool {
@@ -660,7 +665,7 @@ impl JobRequest {
         spec.mode = TranslationMode::for_job(self.mode, configured, spec.end, self.retranslate);
         spec.scout.enabled = self.scout;
         spec.scout.review = self.scout && self.review && spec.mode != TranslationMode::Jit;
-        spec.scout.limit = self.scout_limit.filter(|n| *n > 0);
+        spec.scout.limit = self.scout_limit;
         spec.retranslate = self.retranslate;
         Ok(spec)
     }
@@ -846,6 +851,7 @@ mod tests {
         assert_eq!(novels.len(), 1);
         assert_eq!((novels[0].chapters, novels[0].translated), (2, 1));
         assert_eq!(parse_key(&novels[0].key).unwrap(), key());
+        assert_eq!(novels[0].scout_limit, None);
 
         let detail = novel(&library, &key()).unwrap();
         assert_eq!(
@@ -858,6 +864,14 @@ mod tests {
             Some("https://x/2")
         );
         assert!(parse_key("nonsense").is_err());
+    }
+
+    #[test]
+    fn novels_tell_how_far_to_look_for_names() {
+        let (mut library, _, _) = library();
+        library.set_scout_limit(&key(), Some(20)).unwrap();
+        let detail = novel(&library, &key()).unwrap();
+        assert_eq!(detail.novel.scout_limit, Some(20));
     }
 
     #[test]
@@ -1004,13 +1018,18 @@ mod tests {
             serde_json::from_str(r#"{"url": "https://x", "scout_limit": 20}"#).unwrap();
         let spec = limited.spec(TranslationMode::All).unwrap();
         assert!(spec.scout.enabled && spec.scout.review);
-        assert_eq!(spec.scout.limit, Some(20));
+        assert_eq!(spec.scout.limit, ScoutLimit::Through(20));
+        let lifted: JobRequest =
+            serde_json::from_str(r#"{"url": "https://x", "scout_limit": 0}"#).unwrap();
+        let spec = lifted.spec(TranslationMode::All).unwrap();
+        assert_eq!(spec.scout.limit, ScoutLimit::Lifted);
 
         // Just in time: scouted, but never reviewed. A request can still ask for everything.
         let plain: JobRequest = serde_json::from_str(r#"{"url": "https://x"}"#).unwrap();
         let spec = plain.spec(TranslationMode::Jit).unwrap();
         assert_eq!(spec.mode, TranslationMode::Jit);
         assert!(spec.scout.enabled && !spec.scout.review);
+        assert_eq!(spec.scout.limit, ScoutLimit::Remembered);
         let all: JobRequest =
             serde_json::from_str(r#"{"url": "https://x", "mode": "all"}"#).unwrap();
         let spec = all.spec(TranslationMode::Jit).unwrap();

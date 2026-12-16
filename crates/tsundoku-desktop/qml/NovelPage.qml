@@ -99,7 +99,8 @@ Kirigami.ScrollablePage {
             icon.name: "view-refresh"
             enabled: page.novel !== null && !!page.novel.source_url
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: applicationWindow().addJob(page.novel.source_url, true)
+            onTriggered: applicationWindow().addJob(page.novel.source_url, true, 0, 0,
+                                                    page.novel.scout_limit)
         },
         Kirigami.Action {
             text: "Open on " + (page.novel ? applicationWindow().siteName(page.novel.site) : "Site")
@@ -184,7 +185,8 @@ Kirigami.ScrollablePage {
             icon.name: "view-refresh"
             enabled: chapterMenu.canTranslate
             onTriggered: applicationWindow().addJob(page.novel.source_url, chapterMenu.chapter.translations > 0,
-                                                    chapterMenu.chapter.number, chapterMenu.chapter.number)
+                                                    chapterMenu.chapter.number, chapterMenu.chapter.number,
+                                                    page.novel.scout_limit)
         }
         Controls.MenuSeparator {}
         Controls.Action {

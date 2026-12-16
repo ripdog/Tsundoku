@@ -10,8 +10,8 @@
 //! idempotent, so devices converge whatever order ops arrive in:
 //!
 //! - Source chapters and translations are immutable and content-addressed.
-//! - Novel fields, preferred translations, name overrides and reading
-//!   positions are last-writer-wins by [`Hlc`].
+//! - Novel fields, preferred translations, name overrides, scout limits and
+//!   reading positions are last-writer-wins by [`Hlc`].
 //! - Name votes are per-device counters, merged by summing.
 //! - Scout coverage is a grow-only set.
 //!

@@ -246,6 +246,31 @@ fn devices_converge_whatever_order_ops_arrive_in() {
 }
 
 #[test]
+fn the_newest_scout_limit_wins_and_can_be_lifted() {
+    let mut a = Library::open_in_memory().unwrap();
+    let mut b = Library::open_in_memory().unwrap();
+    assert_eq!(a.scout_limit(&novel()).unwrap(), None);
+    a.set_scout_limit(&novel(), None).unwrap();
+    assert_eq!(a.last_local_seq(), 0, "there was no limit to lift");
+
+    a.set_scout_limit(&novel(), Some(20)).unwrap();
+    a.set_scout_limit(&novel(), Some(20)).unwrap();
+    assert_eq!(a.last_local_seq(), 1, "unchanged limits are not recorded");
+    sync(&a, &mut b);
+    assert_eq!(b.scout_limit(&novel()).unwrap(), Some(20));
+
+    b.set_scout_limit(&novel(), None).unwrap();
+    sync(&b, &mut a);
+    assert_eq!(a.scout_limit(&novel()).unwrap(), None);
+
+    // The older limit does not come back, whatever order the ops arrive in.
+    let mut c = Library::open_in_memory().unwrap();
+    sync(&b, &mut c);
+    sync(&a, &mut c);
+    assert_eq!(c.scout_limit(&novel()).unwrap(), None);
+}
+
+#[test]
 fn applying_an_op_twice_counts_once_and_needs_its_blobs() {
     let mut a = Library::open_in_memory().unwrap();
     let mut b = Library::open_in_memory().unwrap();

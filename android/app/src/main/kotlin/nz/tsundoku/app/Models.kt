@@ -24,6 +24,8 @@ data class NovelView(
     @SerialName("added_ms") val addedMs: Long? = null,
     @SerialName("translated_ms") val translatedMs: Long? = null,
     @SerialName("read_ms") val readMs: Long? = null,
+    /** The last chapter jobs look for names in, if limited. */
+    @SerialName("scout_limit") val scoutLimit: Int? = null,
 ) {
     val displayTitle: String get() = translatedTitle ?: title ?: key
 }
@@ -184,6 +186,7 @@ data class JobRequest(
     val scout: Boolean = true,
     val review: Boolean = true,
     val retranslate: Boolean = false,
+    /** Null keeps the limit the novel has; 0 lifts it. */
     @SerialName("scout_limit") val scoutLimit: Int? = null,
 )
 

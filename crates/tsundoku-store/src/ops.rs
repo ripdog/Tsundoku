@@ -116,6 +116,14 @@ pub enum OpKind {
         /// Chapter numbers.
         numbers: Vec<u32>,
     },
+    /// Sets the last chapter to scout for names in a novel, or lifts the limit when
+    /// `limit` is `None`. Last-writer-wins.
+    ScoutLimit {
+        /// Novel.
+        novel: NovelKey,
+        /// Last chapter to scout.
+        limit: Option<u32>,
+    },
     /// Records the reading position in a novel. Last-writer-wins.
     ReadingPosition {
         /// Novel.

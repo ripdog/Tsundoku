@@ -101,11 +101,48 @@ impl JobSpec {
 pub struct ScoutOptions {
     /// Whether to scout chapters for character names at all.
     pub enabled: bool,
-    /// Only scout chapters up to and including this number.
-    pub limit: Option<u32>,
+    /// How far into the novel to scout.
+    pub limit: ScoutLimit,
     /// Whether to wait for a name review after scouting found new chapters.
     /// [`TranslationMode::Jit`] jobs never do.
     pub review: bool,
+}
+
+/// How far into a novel a job looks for names. A limit given to one job is remembered
+/// with the novel, so that later jobs for its new chapters need not repeat it.
+///
+/// As data it is a number: the last chapter to scout, 0 for [`ScoutLimit::Lifted`], or
+/// nothing for [`ScoutLimit::Remembered`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "Option<u32>", into = "Option<u32>")]
+pub enum ScoutLimit {
+    /// As far as an earlier job was told to; every chapter if none was.
+    #[default]
+    Remembered,
+    /// Up to and including this chapter, from now on.
+    Through(u32),
+    /// Every chapter, forgetting an earlier limit.
+    Lifted,
+}
+
+impl From<Option<u32>> for ScoutLimit {
+    fn from(limit: Option<u32>) -> Self {
+        match limit {
+            None => Self::Remembered,
+            Some(0) => Self::Lifted,
+            Some(number) => Self::Through(number),
+        }
+    }
+}
+
+impl From<ScoutLimit> for Option<u32> {
+    fn from(limit: ScoutLimit) -> Self {
+        match limit {
+            ScoutLimit::Remembered => None,
+            ScoutLimit::Lifted => Some(0),
+            ScoutLimit::Through(number) => Some(number),
+        }
+    }
 }
 
 impl Default for JobSpec {
@@ -118,7 +155,7 @@ impl Default for ScoutOptions {
     fn default() -> Self {
         Self {
             enabled: true,
-            limit: None,
+            limit: ScoutLimit::Remembered,
             review: true,
         }
     }

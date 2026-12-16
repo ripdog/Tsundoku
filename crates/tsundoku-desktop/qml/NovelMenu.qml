@@ -44,7 +44,8 @@ Controls.Menu {
         text: "Translate Again…"
         icon.name: "view-refresh"
         enabled: menu.hasSource
-        onTriggered: applicationWindow().addJob(menu.novel.source_url, true)
+        onTriggered: applicationWindow().addJob(menu.novel.source_url, true, 0, 0,
+                                                menu.novel.scout_limit)
     }
     Controls.Action {
         text: "Names…"

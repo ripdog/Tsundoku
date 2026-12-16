@@ -4,7 +4,7 @@ use super::events::{JobEvent, JobPhase, ScoutSkipReason};
 use super::gate::Gate;
 use super::output;
 use super::review::ReviewFile;
-use super::{JobError, JobOutcome, JobSpec};
+use super::{JobError, JobOutcome, JobSpec, ScoutLimit};
 use crate::config::{Config, TranslationMode};
 use crate::name_mapping::{NameEntry, apply_names, is_acceptable};
 use crate::name_scout::{
@@ -44,6 +44,8 @@ struct Ctx<'a> {
     library: &'a SharedLibrary,
     translator: &'a Translator,
     scout: &'a NameScout,
+    /// The last chapter to scout, if limited.
+    scout_limit: Option<u32>,
     events: &'a Reporter<JobEvent>,
     gate: &'a Gate,
 }
@@ -168,6 +170,26 @@ impl Runner {
                 .await?;
         }
 
+        let scout_limit = {
+            let key = key.clone();
+            let scout = spec.scout.clone();
+            library
+                .call(move |library| {
+                    // A job that looks for no names has no say in how far to look.
+                    if scout.enabled {
+                        match scout.limit {
+                            ScoutLimit::Remembered => {}
+                            ScoutLimit::Through(number) => {
+                                library.set_scout_limit(&key, Some(number))?
+                            }
+                            ScoutLimit::Lifted => library.set_scout_limit(&key, None)?,
+                        }
+                    }
+                    library.scout_limit(&key)
+                })
+                .await?
+        };
+
         let (name_count, covered) = {
             let key = key.clone();
             library
@@ -212,6 +234,7 @@ impl Runner {
             library: &library,
             translator: &translator,
             scout: &scout,
+            scout_limit,
             events: &events,
             gate: &gate,
         };
@@ -622,16 +645,21 @@ async fn scout_names(
     let covered: BTreeSet<u32> = ctx
         .library(move |library| library.scout_coverage(&key))
         .await?;
-    let limit = ctx.spec.scout.limit;
-    let uncovered: Vec<&Chapter> = chapters
+    let mut uncovered: Vec<&Chapter> = chapters
         .iter()
         .filter(|chapter| targets.contains(&chapter.number))
-        .filter(|chapter| limit.is_none_or(|limit| chapter.number <= limit))
         .filter(|chapter| !covered.contains(&chapter.number))
         .collect();
+    let mut nothing_to_do = ScoutSkipReason::AllCovered;
+    if let Some(limit) = ctx.scout_limit
+        && !uncovered.is_empty()
+    {
+        uncovered.retain(|chapter| chapter.number <= limit);
+        nothing_to_do = ScoutSkipReason::PastLimit { limit };
+    }
 
     if uncovered.is_empty() {
-        ctx.emit(JobEvent::ScoutSkipped(ScoutSkipReason::AllCovered));
+        ctx.emit(JobEvent::ScoutSkipped(nothing_to_do));
         return Ok(false);
     }
 

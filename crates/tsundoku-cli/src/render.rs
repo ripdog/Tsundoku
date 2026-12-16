@@ -154,6 +154,12 @@ impl Renderer {
             JobEvent::ScoutSkipped(ScoutSkipReason::AllCovered) => {
                 self.console.info("All chapters already scouted for names");
             }
+            JobEvent::ScoutSkipped(ScoutSkipReason::PastLimit { limit }) => {
+                self.console.info(&format!(
+                    "Not scouting for names after chapter {limit}, as set for this novel \
+                     (--name-scout-limit 0 lifts the limit)"
+                ));
+            }
             JobEvent::ScoutStarted { chapters, workers } => {
                 self.console.info(&format!(
                     "Scouting {} chapters for character names with {} chapter worker{}",

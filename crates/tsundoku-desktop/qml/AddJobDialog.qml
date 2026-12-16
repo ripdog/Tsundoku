@@ -17,8 +17,12 @@ Kirigami.Dialog {
     readonly property bool mustTranslateAll: limitRange.checked || retranslate.checked
     readonly property bool jit: jitDefault && !mustTranslateAll && !translateAll.checked
 
-    /// `from` and `to` (when not 0) limit the job to those chapters.
-    function open(url, again, from, to) {
+    /// The last chapter the novel's jobs look for names in, when the dialog opened (0: no limit).
+    property int rememberedScoutLimit: 0
+
+    /// `from` and `to` (when not 0) limit the job to those chapters; `lastScouted` (when
+    /// not 0) is how far the novel's jobs look for names.
+    function open(url, again, from, to, lastScouted) {
         const settings = applicationWindow().unwrap(Backend.settings())
         jitDefault = settings !== null && settings.config.translation.mode === "jit"
         translateAll.checked = false
@@ -30,7 +34,9 @@ Kirigami.Dialog {
         }
         retranslate.checked = again
         scout.checked = true
-        limitScout.checked = false
+        rememberedScoutLimit = lastScouted
+        limitScout.checked = lastScouted > 0
+        scoutLimit.value = lastScouted > 0 ? lastScouted : 10
         review.checked = true
         visible = true
         urlField.forceActiveFocus()
@@ -44,8 +50,11 @@ Kirigami.Dialog {
             review: review.checked,
             retranslate: retranslate.checked
         }
-        if (scout.checked && limitScout.checked && !jit)
+        // Without a number the novel keeps the limit it has; 0 lifts it.
+        if (scout.checked && limitScout.checked)
             request.scout_limit = scoutLimit.value
+        else if (scout.checked && rememberedScoutLimit > 0)
+            request.scout_limit = 0
         if (limitRange.checked) {
             request.start = start.value
             request.end = end.value
@@ -100,14 +109,20 @@ Kirigami.Dialog {
         }
         Controls.CheckBox {
             id: limitScout
-            visible: !dialog.jit
             enabled: scout.checked
             text: "Only look in the first chapters"
         }
         RowLayout {
-            visible: limitScout.checked && scout.checked && !dialog.jit
+            visible: limitScout.checked && scout.checked
             Controls.Label { text: "Up to chapter" }
             Controls.SpinBox { id: scoutLimit; from: 1; to: 100000; value: 10; editable: true }
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            visible: limitScout.checked && scout.checked
+            wrapMode: Text.Wrap
+            opacity: 0.7
+            text: "Remembered for this novel, so later chapters are translated without looking for names."
         }
         Controls.CheckBox {
             id: review

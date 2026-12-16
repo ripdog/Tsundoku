@@ -210,6 +210,9 @@ tsundoku https://ncode.syosetu.com/n1234ab/
   see [What Gets Translated](#what-gets-translated)
 - `--no-name-pause`: Skip manual name mapping review pause
 - `--no-name-scout`: Skip name extraction (no scout API key required)
+- `--name-scout-limit N`: Only look for names up to chapter N. Remembered for the novel
+  (and shared between synced devices), so later jobs, including "Get New Chapters" in the
+  apps, keep to it; `0` lifts the limit
 - `--retranslate`: Translate chapters again even if already translated. Earlier
   translations are kept in the library; the newest is shown and written to the text files
 - `--debug`: Enable scraper debug logging
@@ -500,6 +503,7 @@ Tsundoku is fully resumable at every stage:
 - **Already downloaded chapters are skipped** - Chapters already in the library are not downloaded again
 - **Already translated chapters are skipped** - Chapters with a translation in the library are not translated again
 - **Name scouting tracks coverage** - Chapters that have been scanned for names won't be scanned again
+- **A name scouting limit is remembered** - New chapters after it are translated without looking for names
 - **Progress is saved incrementally** - Each chapter and its names are saved as soon as they are done
 - **Missing text files are restored** - Deleted text files are rewritten from the library without any API calls
 

@@ -81,12 +81,14 @@ fun AddJobDialog(
     /** Limits the job to chapters [initialStart] to [initialEnd]. */
     initialStart: Int? = null,
     initialEnd: Int? = null,
+    /** The last chapter the novel's jobs look for names in, if limited. */
+    initialScoutLimit: Int? = null,
 ) {
     var url by remember { mutableStateOf(initialUrl) }
     var start by remember { mutableStateOf(initialStart?.toString().orEmpty()) }
     var end by remember { mutableStateOf(initialEnd?.toString().orEmpty()) }
     var scout by remember { mutableStateOf(true) }
-    var scoutLimit by remember { mutableStateOf("") }
+    var scoutLimit by remember { mutableStateOf(initialScoutLimit?.toString().orEmpty()) }
     var review by remember { mutableStateOf(true) }
     var retranslate by remember { mutableStateOf(initialRetranslate) }
     var translateAll by remember { mutableStateOf(false) }
@@ -131,12 +133,13 @@ fun AddJobDialog(
                     )
                 }
                 Toggle("Find character names", scout) { scout = it }
-                if (scout && !jit) {
+                if (scout) {
                     OutlinedTextField(
                         value = scoutLimit,
                         onValueChange = { scoutLimit = it.filter(Char::isDigit) },
                         label = { Text("Only look up to chapter") },
                         placeholder = { Text("All chapters") },
+                        supportingText = { Text("Remembered for this novel") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
@@ -173,7 +176,8 @@ fun AddJobDialog(
                             scout = scout,
                             review = review && scout,
                             retranslate = retranslate,
-                            scoutLimit = scoutLimit.toIntOrNull()?.takeIf { scout && !jit && it > 0 },
+                            // Emptying the field lifts the limit the novel had.
+                            scoutLimit = (scoutLimit.toIntOrNull() ?: initialScoutLimit?.let { 0 }).takeIf { scout },
                         ),
                     )
                 },

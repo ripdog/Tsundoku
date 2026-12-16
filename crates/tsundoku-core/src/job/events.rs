@@ -30,6 +30,11 @@ pub enum ScoutSkipReason {
     Disabled,
     /// Every chapter in range was already scouted.
     AllCovered,
+    /// The chapters not yet scouted come after the last one to scout.
+    PastLimit {
+        /// The last chapter to scout.
+        limit: u32,
+    },
 }
 
 /// Something a job did, in the order it happened.

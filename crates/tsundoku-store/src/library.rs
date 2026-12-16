@@ -415,6 +415,23 @@ impl Library {
         Ok(())
     }
 
+    /// Remembers the last chapter to scout for names in a novel; `None` lifts the limit.
+    /// Setting it to what it already is does nothing.
+    pub fn set_scout_limit(
+        &mut self,
+        novel: &NovelKey,
+        limit: Option<u32>,
+    ) -> Result<(), StoreError> {
+        if self.scout_limit(novel)? == limit {
+            return Ok(());
+        }
+        self.record(OpKind::ScoutLimit {
+            novel: novel.clone(),
+            limit,
+        })?;
+        Ok(())
+    }
+
     /// Sets a shared setting. `null` clears it.
     pub fn set_setting(&mut self, key: &str, value: serde_json::Value) -> Result<(), StoreError> {
         self.record(OpKind::Setting {
@@ -747,6 +764,19 @@ impl Library {
         Ok(numbers)
     }
 
+    /// The last chapter to scout for names, if the novel has a limit.
+    pub fn scout_limit(&self, novel: &NovelKey) -> Result<Option<u32>, StoreError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT last_chapter FROM scout_limits WHERE novel = ?1",
+                [novel.db_key()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
     /// Shared settings, by key. A `null` value means the setting was cleared.
     pub fn settings(&self) -> Result<BTreeMap<String, serde_json::Value>, StoreError> {
         let mut statement = self.connection.prepare("SELECT key, value FROM settings")?;
@@ -1008,6 +1038,15 @@ fn apply(transaction: &Transaction<'_>, op: &Op) -> Result<(), StoreError> {
                     params![novel.db_key(), number],
                 )?;
             }
+        }
+        OpKind::ScoutLimit { novel, limit } => {
+            transaction.execute(
+                "INSERT INTO scout_limits (novel, last_chapter, hlc) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (novel) DO UPDATE
+                 SET last_chapter = excluded.last_chapter, hlc = excluded.hlc
+                 WHERE excluded.hlc > scout_limits.hlc",
+                params![novel.db_key(), limit, hlc],
+            )?;
         }
         OpKind::ReadingPosition { novel, position } => {
             transaction.execute(

@@ -184,9 +184,9 @@ Kirigami.ApplicationWindow {
     }
 
     /// Opens the add-job dialog, optionally for a known novel to translate again,
-    /// and optionally for chapters `from` to `to` only.
-    function addJob(url, retranslate, from, to) {
-        addJobDialog.open(url || "", !!retranslate, from || 0, to || 0)
+    /// and optionally for chapters `from` to `to` only. `scoutLimit` is the novel's.
+    function addJob(url, retranslate, from, to, scoutLimit) {
+        addJobDialog.open(url || "", !!retranslate, from || 0, to || 0, scoutLimit || 0)
     }
 
     globalDrawer: Kirigami.GlobalDrawer {

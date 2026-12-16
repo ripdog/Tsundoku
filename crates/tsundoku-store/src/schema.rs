@@ -112,6 +112,13 @@ CREATE TABLE settings (
     hlc   TEXT NOT NULL
 ) WITHOUT ROWID;
 "#,
+    r#"
+CREATE TABLE scout_limits (
+    novel        TEXT PRIMARY KEY,
+    last_chapter INTEGER,
+    hlc          TEXT NOT NULL
+) WITHOUT ROWID;
+"#,
 ];
 
 /// Newest schema version this build understands.

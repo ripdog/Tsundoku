@@ -209,7 +209,7 @@ fun NovelScreen(backend: Backend, navigator: Navigator, key: String) {
                             Icon(Icons.Outlined.People, contentDescription = "Names")
                         }
                         if (novel.sourceUrl != null) {
-                            IconButton(onClick = { draft = JobDraft(novel.sourceUrl, "Get New Chapters") }) {
+                            IconButton(onClick = { draft = JobDraft(novel.sourceUrl, "Get New Chapters", novel.scoutLimit) }) {
                                 Icon(Icons.Outlined.CloudDownload, contentDescription = "Get new chapters")
                             }
                             Box {
@@ -219,7 +219,7 @@ fun NovelScreen(backend: Backend, navigator: Navigator, key: String) {
                                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
                                     val close = { overflow = false }
                                     MenuEntry("Translate Again…", Icons.Outlined.Refresh, close) {
-                                        draft = JobDraft(novel.sourceUrl, "Translate Again", retranslate = true)
+                                        draft = JobDraft(novel.sourceUrl, "Translate Again", novel.scoutLimit, retranslate = true)
                                     }
                                     MenuEntry("Open on ${siteName(novel.site)}", Icons.Outlined.OpenInBrowser, close) {
                                         uriHandler.openSafely(novel.sourceUrl)
@@ -356,6 +356,8 @@ private fun Navigator.openStory(novel: NovelView) {
 private data class JobDraft(
     val url: String,
     val title: String,
+    /** The last chapter the novel's jobs look for names in, if limited. */
+    val scoutLimit: Int?,
     val retranslate: Boolean = false,
     val chapter: Int? = null,
 )
@@ -375,6 +377,7 @@ private fun JobDraftDialog(
         initialRetranslate = draft.retranslate,
         initialStart = draft.chapter,
         initialEnd = draft.chapter,
+        initialScoutLimit = draft.scoutLimit,
         onDismiss = onClose,
         onAdd = { request ->
             onClose()
@@ -406,10 +409,10 @@ private fun NovelMenu(
         MenuEntry("Chapters", Icons.Outlined.FormatListNumbered, onDismiss) { navigator.push(Screen.Novel(novel.key)) }
         HorizontalDivider()
         MenuEntry("Get New Chapters", Icons.Outlined.CloudDownload, onDismiss, enabled = url != null) {
-            url?.let { onJob(JobDraft(it, "Get New Chapters")) }
+            url?.let { onJob(JobDraft(it, "Get New Chapters", novel.scoutLimit)) }
         }
         MenuEntry("Translate Again…", Icons.Outlined.Refresh, onDismiss, enabled = url != null) {
-            url?.let { onJob(JobDraft(it, "Translate Again", retranslate = true)) }
+            url?.let { onJob(JobDraft(it, "Translate Again", novel.scoutLimit, retranslate = true)) }
         }
         MenuEntry("Names", Icons.Outlined.People, onDismiss) { navigator.push(Screen.Names(novel.key)) }
         HorizontalDivider()
@@ -458,7 +461,15 @@ private fun ChapterMenu(
             enabled = novel.sourceUrl != null,
         ) {
             novel.sourceUrl?.let {
-                onJob(JobDraft(it, "Translate Chapter ${chapter.number}", retranslate = translated, chapter = chapter.number))
+                onJob(
+                    JobDraft(
+                        it,
+                        "Translate Chapter ${chapter.number}",
+                        novel.scoutLimit,
+                        retranslate = translated,
+                        chapter = chapter.number,
+                    ),
+                )
             }
         }
         HorizontalDivider()

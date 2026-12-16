@@ -62,8 +62,8 @@ struct Args {
     #[arg(long)]
     name_scout_workers: Option<NonZeroUsize>,
 
-    /// Only scout names through chapter N.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    /// Only scout names through chapter N, now and in later jobs for the novel (0: no limit).
+    #[arg(long, value_name = "N")]
     name_scout_limit: Option<u32>,
 
     /// Override number of story translation chapter workers.
@@ -211,7 +211,7 @@ async fn main() -> Result<()> {
         ),
         scout: ScoutOptions {
             enabled: !args.no_name_scout,
-            limit: args.name_scout_limit,
+            limit: args.name_scout_limit.into(),
             review: !args.no_name_pause,
         },
         retranslate: args.retranslate,
