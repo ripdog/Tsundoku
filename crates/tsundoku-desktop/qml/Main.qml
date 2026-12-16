@@ -65,10 +65,16 @@ Kirigami.ApplicationWindow {
             openNovel(novel.key)
     }
 
-    /// Opens the reader where the novel was left off, or at its first chapter.
+    /// Opens the reader where the novel was left off, or at its first chapter, with the
+    /// chapter list (if there is more than one chapter) in place of the library.
     function continueReading(novel) {
-        if (novel.resume_chapter !== null)
-            openReader(novel.key, novel.resume_chapter)
+        if (novel.resume_chapter === null)
+            return
+        // Replaces whatever was open beside the library.
+        pageStack.currentIndex = 0
+        if (novel.chapters > 1)
+            openNovel(novel.key)
+        openReader(novel.key, novel.resume_chapter)
     }
 
     /// Queues a job for the chapters of a novel not yet in the library.

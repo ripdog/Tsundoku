@@ -38,11 +38,27 @@ Kirigami.ScrollablePage {
         // A new model would put the list back at the top.
         const offset = list.contentY - list.originY
         const keepPlace = detail !== null
+        const current = position ? position.number : null
         detail = value
         if (keepPlace) {
             list.forceLayout()
             list.contentY = list.originY + offset
         }
+        if (position && position.number !== current)
+            Qt.callLater(showCurrentChapter)
+    }
+
+    /// Scrolls to the chapter being read, unless it is already in view.
+    function showCurrentChapter() {
+        if (!position || list.height <= 0)
+            return
+        const index = detail.chapters.findIndex(chapter => chapter.number === position.number)
+        if (index < 0)
+            return
+        const item = list.itemAtIndex(index)
+        if (item === null || item.y < list.contentY
+                || item.y + item.height > list.contentY + list.height)
+            list.positionViewAtIndex(index, ListView.Center)
     }
 
     function updateActivity() {
