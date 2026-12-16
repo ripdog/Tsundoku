@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
@@ -6,9 +7,52 @@ import nz.tsundoku.app
 Kirigami.ApplicationWindow {
     id: root
     title: "Tsundoku"
-    width: 1100
-    height: 760
+    // Read once, not bound: the window's size is the user's to change from here on.
+    width: windowState.value("width", 1100)
+    height: windowState.value("height", 760)
+    visibility: windowState.value("maximized", false).toString() === "true"
+                ? Window.Maximized : Window.AutomaticVisibility
     minimumWidth: Kirigami.Units.gridUnit * 22
+
+    // The width of every page but the last, when there is room for two.
+    readonly property int columnWidth: Kirigami.Units.gridUnit * 20
+    // Kirigami goes by defaultColumnWidth, which changes below.
+    wideScreen: width >= columnWidth + globalDrawer.width
+
+    Settings {
+        id: windowState
+        category: "Window"
+        // Also "width", "height" and "maximized"; see saveWindowSize().
+        property bool chapterListHidden: false
+        property bool navigationCollapsed: false
+    }
+
+    /// Remembers the window's size, or that it is maximized. The size it had before
+    /// it was maximized is kept.
+    function saveWindowSize() {
+        if (visibility === Window.Windowed) {
+            windowState.setValue("width", width)
+            windowState.setValue("height", height)
+        }
+        if (visibility === Window.Windowed || visibility === Window.Maximized)
+            windowState.setValue("maximized", visibility === Window.Maximized)
+    }
+    onWidthChanged: windowSizeTimer.restart()
+    onHeightChanged: windowSizeTimer.restart()
+    onVisibilityChanged: windowSizeTimer.restart()
+    onClosing: {
+        // A size from before the timer ran out; once closed there is none to save.
+        if (windowSizeTimer.running)
+            saveWindowSize()
+        windowSizeTimer.stop()
+    }
+
+    // Waits for a resize to end, and for size and visibility to agree.
+    Timer {
+        id: windowSizeTimer
+        interval: 500
+        onTriggered: root.saveWindowSize()
+    }
 
     /// The drawer section on show: library, jobs, sync or settings.
     property string section: Backend.startupError === "" ? "library" : ""
@@ -83,6 +127,49 @@ Kirigami.ApplicationWindow {
             showPassiveNotification("Added to the job queue")
     }
 
+    /// The reader, when it is open; it is always the last page.
+    readonly property ReaderPage reader: pageStack.lastItem as ReaderPage
+    readonly property bool reading: reader !== null && pageStack.currentItem === reader
+    /// Whether the window has room for another page beside the reader.
+    readonly property bool roomForTwo: pageStack.width >= columnWidth * 2
+    /// What the page beside the reader is called.
+    readonly property string readerSideName:
+        reader !== null && pageStack.depth > 2 ? "Chapter List" : "Library"
+
+    /// Shows or hides the page beside the reader. Without room for both, switches
+    /// between the two.
+    function toggleReaderSide() {
+        if (reader === null)
+            return
+        if (!roomForTwo) {
+            pageStack.currentIndex = pageStack.depth - (reading ? 2 : 1)
+            return
+        }
+        const hide = pageStack.wideMode
+        windowState.chapterListHidden = hide
+        if (hide)
+            pageStack.currentIndex = pageStack.depth - 1
+    }
+
+    /// Shrinks the navigation sidebar to its icons, or back; in a narrow window, opens
+    /// or closes it.
+    function toggleNavigation() {
+        if (globalDrawer.modal)
+            globalDrawer.drawerOpen = !globalDrawer.drawerOpen
+        else
+            globalDrawer.collapsed = !globalDrawer.collapsed
+    }
+
+    Shortcut {
+        sequence: "F9"
+        enabled: root.reader !== null
+        onActivated: root.toggleReaderSide()
+    }
+    Shortcut {
+        sequence: "Shift+F9"
+        onActivated: root.toggleNavigation()
+    }
+
     function copyText(text, what) {
         Backend.copyText(text)
         showPassiveNotification(what + " copied")
@@ -106,7 +193,19 @@ Kirigami.ApplicationWindow {
         isMenu: false
         modal: !root.wideScreen
         collapsible: true
-        collapsed: !root.wideScreen
+        collapsed: windowState.navigationCollapsed
+        onCollapsedChanged: {
+            if (!modal && collapsible)
+                windowState.navigationCollapsed = collapsed
+        }
+        onModalChanged: {
+            // Kirigami closes it in a narrow window, for good, and turns collapsing off.
+            if (!modal) {
+                drawerOpen = true
+                collapsible = true
+                collapsed = Qt.binding(() => windowState.navigationCollapsed)
+            }
+        }
         showHeaderWhenCollapsed: true
         actions: [
             Kirigami.Action {
@@ -142,6 +241,15 @@ Kirigami.ApplicationWindow {
 
     pageStack.initialPage: Backend.startupError === "" ? libraryPage : errorPage
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
+    // The reader has its own button for the page beside it: Kirigami's arrows would
+    // look the same as the ones that change chapter.
+    pageStack.globalToolBar.showNavigationButtons: reading
+        && (!roomForTwo || windowState.chapterListHidden)
+        ? Kirigami.ApplicationHeaderStyle.NoNavigationButtons
+        : Kirigami.ApplicationHeaderStyle.ShowBackButton
+    // Kirigami shows one page at a time when two of this width don't fit.
+    pageStack.defaultColumnWidth: reading && windowState.chapterListHidden
+        ? Math.max(columnWidth, pageStack.width) : columnWidth
 
     Component {
         id: errorPage

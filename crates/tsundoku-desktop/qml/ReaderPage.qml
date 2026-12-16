@@ -40,6 +40,33 @@ Kirigami.ScrollablePage {
     })
 
     title: view ? view.novel_title : ""
+    titleDelegate: RowLayout {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.maximumWidth: implicitWidth
+        spacing: Kirigami.Units.smallSpacing
+
+        Controls.ToolButton {
+            readonly property bool shown: applicationWindow().pageStack.wideMode
+            icon.name: "view-table-of-contents-ltr"
+            text: (shown ? "Hide " : "Show ") + applicationWindow().readerSideName
+            display: Controls.AbstractButton.IconOnly
+            // A click must not leave Space pressing this instead of scrolling.
+            focusPolicy: Qt.TabFocus
+            onClicked: applicationWindow().toggleReaderSide()
+            Controls.ToolTip.text: text + " (F9)"
+            Controls.ToolTip.visible: hovered
+            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+        Kirigami.Heading {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: page.title
+            textFormat: Text.PlainText
+            maximumLineCount: 1
+            elide: Text.ElideRight
+        }
+    }
     padding: 0
     leftPadding: 0
     rightPadding: 0

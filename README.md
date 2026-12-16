@@ -162,6 +162,13 @@ The library defaults to:
 - macOS: `~/Library/Application Support/Tsundoku/library.sqlite3`
 - Windows: `%APPDATA%\Tsundoku\library.sqlite3`
 
+#### Reading in the Desktop App
+
+Continue Reading (Ctrl+R in the library) opens the chapter you were in, with the story's
+chapter list beside it. For more room, hide the chapter list with the button by the
+reader's title or F9, and shrink the navigation sidebar to icons with Close Sidebar or
+Shift+F9. The app remembers both, and the size of its window.
+
 #### Dictionary
 
 In the desktop app's reader, rest the pointer on a Japanese word, in a chapter shown in
