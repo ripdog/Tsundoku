@@ -103,11 +103,13 @@ Kirigami.ScrollablePage {
         }
     ]
 
-    header: Controls.ToolBar {
+    // Not a ToolBar: above one of those Kirigami leaves out the line under the page's
+    // title, so the line would not run on across the page beside this one.
+    header: Controls.Control {
         visible: page.novels.length > 0
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: Kirigami.Units.smallSpacing
+        padding: Kirigami.Units.mediumSpacing
+        contentItem: RowLayout {
+            spacing: Kirigami.Units.smallSpacing
             Kirigami.SearchField {
                 Layout.fillWidth: true
                 onTextChanged: page.filter = text
