@@ -5,7 +5,7 @@
 
 use crate::config::{ApiConfig, TranslationConfig};
 use crate::error::TranslationError;
-use crate::llm::{ProblemKind, ReplyProgress};
+use crate::llm::{ProblemKind, ReplyProgress, Session};
 use crate::progress::Reporter;
 use regex::Regex;
 use reqwest::Client;
@@ -303,6 +303,8 @@ pub struct Translator {
     title_prompt: String,
     /// System prompt for content translation.
     content_prompt: String,
+    /// Session the requests belong to.
+    session: Session,
 }
 
 impl Translator {
@@ -319,7 +321,14 @@ impl Translator {
             translation_config,
             title_prompt,
             content_prompt,
+            session: Session::new(),
         }
+    }
+
+    /// Sends requests as part of `session`, rather than one of its own.
+    pub fn with_session(mut self, session: Session) -> Self {
+        self.session = session;
+        self
     }
 
     /// Translate text to English.
@@ -546,7 +555,8 @@ impl Translator {
             .header("Content-Type", "application/json")
             .json(&request);
         let full_response =
-            crate::llm::stream_chat(request, |reply| report(position, reply)).await?;
+            crate::llm::stream_chat(request, &self.session, |reply| report(position, reply))
+                .await?;
 
         // Validate response
         let trimmed = full_response.trim().to_string();

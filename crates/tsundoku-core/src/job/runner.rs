@@ -6,6 +6,7 @@ use super::output;
 use super::review::ReviewFile;
 use super::{JobError, JobOutcome, JobSpec, ScoutLimit};
 use crate::config::{Config, TranslationMode};
+use crate::llm::Session;
 use crate::name_mapping::{NameEntry, apply_names, is_acceptable};
 use crate::name_scout::{
     NameScout, NameScoutEvent, NameScoutProgress, ScoutProgressInfo, build_chapter_payload,
@@ -32,6 +33,8 @@ pub(crate) struct Runner {
     pub(crate) events: Reporter<JobEvent>,
     pub(crate) gate: Gate,
     pub(crate) review: mpsc::UnboundedReceiver<()>,
+    /// What the model requests are part of; renewed when the job goes on after a stop.
+    pub(crate) session: Session,
 }
 
 /// State shared by every pipeline stage.
@@ -44,6 +47,7 @@ struct Ctx<'a> {
     library: &'a SharedLibrary,
     translator: &'a Translator,
     scout: &'a NameScout,
+    session: &'a Session,
     /// The last chapter to scout, if limited.
     scout_limit: Option<u32>,
     events: &'a Reporter<JobEvent>,
@@ -100,6 +104,7 @@ impl Runner {
             events,
             gate,
             mut review,
+            session,
         } = self;
 
         events.report(JobEvent::PhaseStarted(JobPhase::Preparing));
@@ -213,7 +218,8 @@ impl Runner {
             config.translation.clone(),
             prompts.title_translation.clone(),
             prompts.content_translation.clone(),
-        );
+        )
+        .with_session(session.clone());
         let scout_api = if spec.scout.enabled {
             config.scout_api_config().map_err(JobError::Config)?.clone()
         } else {
@@ -223,7 +229,8 @@ impl Runner {
             scout_api,
             config.name_scout.clone(),
             prompts.name_scout.clone(),
-        );
+        )
+        .with_session(session.clone());
 
         let ctx = Ctx {
             config: &config,
@@ -234,6 +241,7 @@ impl Runner {
             library: &library,
             translator: &translator,
             scout: &scout,
+            session: &session,
             scout_limit,
             events: &events,
             gate: &gate,
@@ -812,6 +820,8 @@ async fn review_names(
                 .await?;
                 // The library holds the result; a stale file would only mislead.
                 let _ = tokio::fs::remove_file(&names_file).await;
+                // The job stood still while the user read the names, as when paused.
+                ctx.session.renew();
                 ctx.emit(JobEvent::NameReviewAccepted);
                 return Ok(());
             }

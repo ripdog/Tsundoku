@@ -4,10 +4,52 @@
 use crate::error::TranslationError;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How often to report a reply's progress while it streams in.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Header that carries a [`Session`]'s id. Neuralwatt groups usage by it; other
+/// services ignore it.
+const SESSION_HEADER: &str = "X-NW-Conversation-ID";
+
+/// Ties model requests made in one go together, for services that report usage by
+/// session. The id is random and says nothing about the user or the novel.
+///
+/// Clones share the id, so renewing one renews them all.
+#[derive(Debug, Clone)]
+pub struct Session(Arc<Mutex<String>>);
+
+impl Session {
+    /// Starts a session.
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(Self::fresh_id())))
+    }
+
+    /// The id to send with the next request.
+    pub fn id(&self) -> String {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Starts another session: requests from now on get a new id.
+    pub fn renew(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Self::fresh_id();
+    }
+
+    fn fresh_id() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// How far a model's reply has got.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -173,10 +215,11 @@ struct Delta {
 /// collects the answer, calling `on_progress` as the reply streams in.
 pub(crate) async fn stream_chat(
     request: reqwest::RequestBuilder,
+    session: &Session,
     mut on_progress: impl FnMut(ReplyProgress),
 ) -> Result<String, TranslationError> {
     on_progress(ReplyProgress::default());
-    let response = request.send().await?;
+    let response = request.header(SESSION_HEADER, session.id()).send().await?;
     let response = crate::utils::check_response_status(response).await?;
 
     let mut answer = String::new();

@@ -38,6 +38,7 @@ pub use error::JobError;
 pub use events::{JobEvent, JobPhase, ScoutSkipReason};
 
 use crate::config::{Config, TranslationMode};
+use crate::llm::Session;
 use crate::scrapers::ScraperRegistry;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, watch};
@@ -199,6 +200,7 @@ pub fn spawn(
     let (control, control_rx) = watch::channel(JobControl::Run);
     let (review, review_rx) = mpsc::unbounded_channel();
     let (events_tx, events_rx) = mpsc::unbounded_channel();
+    let session = Session::new();
     let runner = runner::Runner {
         config,
         registry,
@@ -207,11 +209,16 @@ pub fn spawn(
         events: events_tx.into(),
         gate: gate::Gate::new(control_rx),
         review: review_rx,
+        session: session.clone(),
     };
     let task = tokio::spawn(runner.run());
     (
         JobHandle {
-            controller: JobController { control, review },
+            controller: JobController {
+                control,
+                review,
+                session,
+            },
             task,
         },
         events_rx,
@@ -223,6 +230,8 @@ pub fn spawn(
 pub struct JobController {
     control: watch::Sender<JobControl>,
     review: mpsc::UnboundedSender<()>,
+    /// The job's model requests; each uninterrupted stretch of work is one session.
+    session: Session,
 }
 
 impl JobController {
@@ -260,6 +269,11 @@ impl JobController {
             if *current == control || *current == JobControl::Cancel {
                 false
             } else {
+                // Before the job sees that it may go on. Work that was still finishing
+                // when the job was paused belongs to the earlier session.
+                if *current == JobControl::Pause && control == JobControl::Run {
+                    self.session.renew();
+                }
                 *current = control;
                 true
             }

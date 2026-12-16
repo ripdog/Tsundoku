@@ -112,6 +112,13 @@ base_url = "https://api.openai.com/v1"
 model = "gpt-4o-mini"
 ```
 
+#### Usage Sessions
+
+Every model request carries a random session id in an `X-NW-Conversation-ID` header, which
+[Neuralwatt](https://docs.neuralwatt.com/api/sessions) uses to group usage; other services
+ignore it. Each run of a job is one session, and going on after a pause or a name review
+starts another.
+
 #### Editor for Name Review
 
 Specify which editor to use when reviewing name mappings:

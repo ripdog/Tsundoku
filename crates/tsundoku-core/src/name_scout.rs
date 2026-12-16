@@ -5,7 +5,7 @@
 
 use crate::config::{ApiConfig, NameScoutConfig};
 use crate::error::TranslationError;
-use crate::llm::{ProblemKind, ReplyProgress};
+use crate::llm::{ProblemKind, ReplyProgress, Session};
 use crate::name_mapping::{NameEntry, NamePart};
 use crate::progress::Reporter;
 use regex::Regex;
@@ -136,6 +136,8 @@ pub struct NameScout {
     scout_config: NameScoutConfig,
     /// System prompt for name extraction.
     prompt: String,
+    /// Session the requests belong to.
+    session: Session,
 }
 
 /// Progress information for a name scout worker.
@@ -271,7 +273,14 @@ impl NameScout {
             api_config,
             scout_config,
             prompt,
+            session: Session::new(),
         }
+    }
+
+    /// Sends requests as part of `session`, rather than one of its own.
+    pub fn with_session(mut self, session: Session) -> Self {
+        self.session = session;
+        self
     }
 
     /// Collect names from text, processing in chunks.
@@ -456,7 +465,7 @@ impl NameScout {
             .header("Content-Type", "application/json")
             .timeout(Duration::from_secs(self.scout_config.request_timeout_sec))
             .json(&request);
-        let content = crate::llm::stream_chat(request, |reply| {
+        let content = crate::llm::stream_chat(request, &self.session, |reply| {
             position.report(NameScoutStatus::Waiting, reply)
         })
         .await?;

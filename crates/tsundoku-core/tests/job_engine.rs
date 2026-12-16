@@ -157,6 +157,22 @@ async fn scout_api() -> MockServer {
         .await
 }
 
+/// The session each request to `server` was part of, in order, without repeats in a row.
+async fn sessions(server: &MockServer) -> Vec<String> {
+    let mut sessions: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| {
+            let id = request.headers.get("X-NW-Conversation-ID").unwrap();
+            id.to_str().unwrap().to_string()
+        })
+        .collect();
+    sessions.dedup();
+    sessions
+}
+
 async fn drain(events: &mut JobEvents) -> Vec<JobEvent> {
     let mut all = Vec::new();
     while let Some(event) = events.recv().await {
@@ -372,6 +388,18 @@ async fn scouted_names_are_reviewed_then_applied_to_translation() {
         .collect();
     assert!(bodies.iter().any(|body| body.contains("Tarohは走った")));
     assert!(!bodies.iter().any(|body| body.contains("太郎")));
+
+    // Waiting for the review interrupted the job, so what follows is another session.
+    let scouting = sessions(&scout).await;
+    let translating = sessions(&translator).await;
+    assert_eq!(scouting.len(), 1);
+    assert_eq!(
+        translating.len(),
+        2,
+        "the novel's title comes before the review"
+    );
+    assert_eq!(translating[0], scouting[0]);
+    assert_ne!(translating[1], scouting[0]);
 }
 
 #[tokio::test]
@@ -405,10 +433,43 @@ async fn pause_holds_new_work_until_resumed() {
             .any(|event| matches!(event, JobEvent::ChapterDownloading { .. }))
     );
     assert_eq!(scraper.downloads.load(Ordering::SeqCst), 0);
+    let before = sessions(&translator).await;
+    assert_eq!(before.len(), 1);
 
     handle.resume();
     drain(&mut events).await;
     assert_eq!(handle.wait().await.unwrap().chapters_translated, 2);
+
+    // Work after the pause is a session of its own.
+    let after = sessions(&translator).await;
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0], before[0]);
+    assert_ne!(after[1], before[0]);
+}
+
+#[tokio::test]
+async fn each_job_is_one_session_of_model_requests() {
+    let root = tempfile::tempdir().unwrap();
+    let translator = translation_api().await;
+    let scout = scout_api().await;
+    for retranslate in [false, true] {
+        let mut spec = JobSpec::new(NOVEL_URL);
+        spec.scout.review = false;
+        spec.retranslate = retranslate;
+        let (handle, mut events) = start(
+            root.path(),
+            config(root.path(), &translator, Some(&scout)),
+            &two_chapters(),
+            spec,
+        );
+        drain(&mut events).await;
+        handle.wait().await.unwrap();
+    }
+    let translating = sessions(&translator).await;
+    assert_eq!(translating.len(), 2);
+    assert_ne!(translating[0], translating[1]);
+    // The first job's scouting (the second had nothing to scout) is part of its session.
+    assert_eq!(sessions(&scout).await, translating[..1]);
 }
 
 #[tokio::test]
