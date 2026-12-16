@@ -147,10 +147,12 @@ Kirigami.ScrollablePage {
             list.contentY = item.y + fraction * item.height
     }
 
-    /// Stops the movement a key started.
+    /// Stops the movement a key started, and going to a place.
     function stopGliding() {
         glide.stop()
         endHolder.stop()
+        placeHolder.stop()
+        pendingScroll = null
     }
 
     /// Stops any scrolling under way.
@@ -159,12 +161,23 @@ Kirigami.ScrollablePage {
         autoScroller.stop()
     }
 
+    /// Goes to a place once the paragraphs shown are laid out.
     function scrollSoon(row, fraction) {
         stopScrolling()
         pendingScroll = { row: row, fraction: fraction }
-        scrollTimer.restart()
+        placeHolder.restart()
     }
+    /// The place being gone to, or null.
     property var pendingScroll: null
+    /// The place the view was last at.
+    property var place: null
+
+    /// Stays at the same place when a change of width gives the paragraphs new heights.
+    function keepPlace() {
+        const target = pendingScroll || place
+        if (target !== null)
+            scrollSoon(target.row, target.fraction)
+    }
 
     /// Keeps `y` between the top and the bottom of the chapter.
     function clampY(y) {
@@ -209,7 +222,7 @@ Kirigami.ScrollablePage {
     function savePosition() {
         if (view === null || rows.length === 0)
             return
-        const position = currentPosition()
+        const position = pendingScroll || currentPosition()
         Backend.savePosition(novelKey, number, translationId, showingOriginal,
                              position.row, position.fraction)
     }
@@ -219,7 +232,7 @@ Kirigami.ScrollablePage {
             applicationWindow().showPassiveNotification("This chapter has no translation yet")
             return
         }
-        const position = currentPosition()
+        const position = pendingScroll || currentPosition()
         const target = applicationWindow().unwrap(Backend.flip(
             novelKey, number, translationId, showingOriginal, position.row, position.fraction))
         original = !original
@@ -238,17 +251,6 @@ Kirigami.ScrollablePage {
 
     Component.onCompleted: load(number, "")
     Component.onDestruction: savePosition()
-
-    Timer {
-        id: scrollTimer
-        interval: 0
-        onTriggered: {
-            if (page.pendingScroll !== null) {
-                page.scrollTo(page.pendingScroll.row, page.pendingScroll.fraction)
-                page.pendingScroll = null
-            }
-        }
-    }
 
     Timer {
         id: saveTimer
@@ -334,6 +336,8 @@ Kirigami.ScrollablePage {
         spacing: 0
         reuseItems: false
         onContentYChanged: {
+            if (page.pendingScroll === null)
+                page.place = page.currentPosition()
             saveTimer.restart()
             dictionaryPopup.hide()
         }
@@ -370,6 +374,19 @@ Kirigami.ScrollablePage {
             }
         }
 
+        // Paragraphs also move as they get their real height, so this goes to the
+        // place again until they have.
+        FrameAnimation {
+            id: placeHolder
+            onTriggered: {
+                page.scrollTo(page.pendingScroll.row, page.pendingScroll.fraction)
+                if (currentFrame >= 5) {
+                    page.place = page.pendingScroll
+                    page.stopGliding()
+                }
+            }
+        }
+
         LineWheelHandler {
             flickable: list
             lineHeight: page.textLineHeight
@@ -389,6 +406,7 @@ Kirigami.ScrollablePage {
 
         readonly property real columnWidth: Math.min(width - Kirigami.Units.gridUnit * 4,
                                                      prefs.fontSize * prefs.columnWidth)
+        onColumnWidthChanged: page.keepPlace()
 
         header: ColumnLayout {
             width: list.width
