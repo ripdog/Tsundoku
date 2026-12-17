@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 /// Application name used for config directory.
 const APP_NAME: &str = "Tsundoku";
+/// The library database's file name.
+pub const LIBRARY_FILE: &str = "library.sqlite3";
 
 /// Default config filename.
 pub(crate) const CONFIG_FILENAME: &str = "config.toml";
@@ -281,7 +283,8 @@ pub struct PathsConfig {
     /// Directory for name mapping cache.
     pub names_directory: Option<PathBuf>,
 
-    /// Library database. Defaults to `library.sqlite3` in the platform data directory.
+    /// Library database. Defaults to `library.sqlite3` in `output_directory`, or in
+    /// the platform data directory while `output_directory` is a relative path.
     pub library_path: Option<PathBuf>,
 
     /// Also write each story as `.txt` files in `output_directory`.
@@ -311,7 +314,7 @@ impl Default for PathsConfig {
 pub struct AppDirs {
     /// Holds `config.toml`, names, cookies and sync membership.
     pub config: PathBuf,
-    /// Holds the library database.
+    /// Holds the library database, the job queue and dictionaries.
     pub data: PathBuf,
 }
 
@@ -443,17 +446,45 @@ impl Config {
         crate::job::output::expand_path(&self.paths.output_directory)
     }
 
-    /// Returns the library database path, using config or the platform data directory.
+    /// Where this device keeps files of its own: the job queue, dictionaries, and on
+    /// Android the library.
+    pub fn data_dir() -> Result<PathBuf, ConfigError> {
+        APP_DIRS
+            .get()
+            .map(|dirs| dirs.data.clone())
+            .or_else(|| dirs::data_dir().map(|dir| dir.join(APP_NAME)))
+            .ok_or(ConfigError::NoConfigDir)
+    }
+
+    /// The library database: `paths.library_path` if set, otherwise `library.sqlite3`
+    /// in the output directory, beside the stories. On Android, and while the output
+    /// directory is a relative path (which would move with the working directory), it
+    /// is in [`Config::data_dir`] instead.
     pub fn library_path(&self) -> Result<PathBuf, ConfigError> {
-        match &self.paths.library_path {
-            Some(path) => Ok(path.clone()),
-            None => APP_DIRS
-                .get()
-                .map(|dirs| dirs.data.clone())
-                .or_else(|| dirs::data_dir().map(|dir| dir.join(APP_NAME)))
-                .map(|dir| dir.join("library.sqlite3"))
-                .ok_or(ConfigError::NoConfigDir),
+        let in_data_dir = APP_DIRS.get().is_some();
+        self.library_path_given(Self::data_dir()?, in_data_dir)
+    }
+
+    fn library_path_given(
+        &self,
+        data_dir: PathBuf,
+        in_data_dir: bool,
+    ) -> Result<PathBuf, ConfigError> {
+        if let Some(path) = &self.paths.library_path {
+            return Ok(crate::job::output::expand_path(path));
         }
+        let output = self.output_dir();
+        let folder = if in_data_dir || !output.is_absolute() {
+            data_dir
+        } else {
+            output
+        };
+        Ok(folder.join(LIBRARY_FILE))
+    }
+
+    /// Where the library was kept before it moved beside the stories.
+    pub fn earlier_library_path() -> Result<PathBuf, ConfigError> {
+        Ok(Self::data_dir()?.join(LIBRARY_FILE))
     }
 
     /// Returns the effective names directory, using config or default.
@@ -499,6 +530,37 @@ mod tests {
         assert!(korean.name_scout.contains("말포이 = Malfoy"));
         assert!(!korean.name_scout.contains("romaji"));
         assert!(korean.name_scout.contains("family|given|unknown"));
+    }
+
+    #[test]
+    fn the_library_lives_beside_the_stories_once_they_have_a_fixed_place() {
+        let data = PathBuf::from("/data");
+        let mut config = Config::default();
+        let path =
+            |config: &Config, android| config.library_path_given(data.clone(), android).unwrap();
+        assert_eq!(
+            path(&config, false),
+            data.join("library.sqlite3"),
+            "\".\" is no fixed place"
+        );
+
+        config.paths.output_directory = PathBuf::from("/stories");
+        assert_eq!(
+            path(&config, false),
+            PathBuf::from("/stories/library.sqlite3")
+        );
+        assert_eq!(
+            path(&config, true),
+            data.join("library.sqlite3"),
+            "Android keeps its own"
+        );
+
+        config.paths.output_directory = PathBuf::from("~/stories");
+        let home = dirs::home_dir().unwrap();
+        assert_eq!(path(&config, false), home.join("stories/library.sqlite3"));
+
+        config.paths.library_path = Some(PathBuf::from("/elsewhere/my.sqlite3"));
+        assert_eq!(path(&config, false), PathBuf::from("/elsewhere/my.sqlite3"));
     }
 
     #[test]

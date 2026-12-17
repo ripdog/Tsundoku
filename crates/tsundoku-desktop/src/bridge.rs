@@ -26,6 +26,8 @@ pub mod qobject {
         #[qml_singleton]
         #[qproperty(QString, version)]
         #[qproperty(QString, startup_error, cxx_name = "startupError")]
+        /// Without a library: where it should be, as JSON (`MissingLibrary`); else "".
+        #[qproperty(QString, library_missing, cxx_name = "libraryMissing")]
         #[qproperty(QString, snapshot_path, cxx_name = "snapshotPath")]
         #[qproperty(QString, snapshot_page, cxx_name = "snapshotPage")]
         type Backend = super::BackendRust;
@@ -274,6 +276,16 @@ pub mod qobject {
         fn sync_leave(self: Pin<&mut Backend>) -> QString;
     }
 
+    extern "RustQt" {
+        /// Tries again to open the library: `search` where it belongs, `new` to start
+        /// an empty one there, `move` to move the earlier one there, or `folder` to
+        /// use the stories folder at `folder` (a URL or path) from now on. Updates
+        /// `startupError` and `libraryMissing`; both empty means the app is running.
+        #[qinvokable]
+        #[cxx_name = "openLibrary"]
+        fn open_library(self: Pin<&mut Backend>, how: &QString, folder: &QString) -> QString;
+    }
+
     unsafe extern "RustQt" {
         /// Saves an image of `window` to `snapshotPath`.
         #[qinvokable]
@@ -291,6 +303,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tsundoku_app::{App, views};
 use tsundoku_core::config::Config;
+use tsundoku_core::library_file::Opening;
 use tsundoku_core::queue::QueueEvent;
 
 /// The backend's Qt thread, once QML has created it.
@@ -347,6 +360,7 @@ pub fn notify_sync(event: tsundoku_sync::SyncEvent) {
 pub struct BackendRust {
     version: QString,
     startup_error: QString,
+    library_missing: QString,
     /// Development aid: when `TSUNDOKU_SNAPSHOT` names a file, the window saves
     /// an image of itself there and quits, after showing `TSUNDOKU_SNAPSHOT_PAGE`.
     snapshot_path: QString,
@@ -356,9 +370,11 @@ pub struct BackendRust {
 impl Default for BackendRust {
     fn default() -> Self {
         let env = |name| QString::from(std::env::var(name).unwrap_or_default());
+        let (startup_error, library_missing) = describe(app::first());
         Self {
             version: QString::from(env!("CARGO_PKG_VERSION")),
-            startup_error: QString::from(app::get().err().unwrap_or_default()),
+            startup_error,
+            library_missing,
             snapshot_path: env("TSUNDOKU_SNAPSHOT"),
             snapshot_page: env("TSUNDOKU_SNAPSHOT_PAGE"),
         }
@@ -369,6 +385,33 @@ impl cxx_qt::Initialize for qobject::Backend {
     fn initialize(self: Pin<&mut Self>) {
         let _ = QT_THREAD.set(self.qt_thread());
     }
+}
+
+/// `startupError` and `libraryMissing` for how starting went.
+fn describe(started: app::Started) -> (QString, QString) {
+    match started {
+        app::Started::Running => (QString::default(), QString::default()),
+        app::Started::Failed(error) => (QString::from(error), QString::default()),
+        app::Started::Missing(missing) => (
+            QString::default(),
+            QString::from(serde_json::to_string(&missing).unwrap_or_default()),
+        ),
+    }
+}
+
+/// A folder chosen in a dialog (a `file:` URL) or typed (a path).
+fn folder_path(text: &str) -> Result<std::path::PathBuf> {
+    let text = text.trim();
+    if text.starts_with("file:") {
+        return url::Url::parse(text)
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or_else(|| anyhow!("Not a folder: {text}"));
+    }
+    if text.is_empty() {
+        return Err(anyhow!("Choose a folder"));
+    }
+    Ok(std::path::PathBuf::from(text))
 }
 
 /// Wraps a result as the JSON response QML expects.
@@ -568,6 +611,37 @@ impl qobject::Backend {
             let rows: Vec<views::ReviewRow> = serde_json::from_str(&rows.to_string())?;
             running()?.submit_review(job_id(id), &rows)
         })())
+    }
+
+    fn open_library(mut self: Pin<&mut Self>, how: &QString, folder: &QString) -> QString {
+        let opening = (|| {
+            Ok(match how.to_string().as_str() {
+                "search" => Opening::Existing,
+                "new" => Opening::New,
+                "move" => {
+                    let earlier = match app::start(Opening::Existing) {
+                        app::Started::Missing(missing) => missing.earlier,
+                        _ => None,
+                    };
+                    Opening::MoveFrom(earlier.context("There is no other library to move")?)
+                }
+                "folder" => {
+                    let mut config = Config::load()?;
+                    config.paths.output_directory = folder_path(&folder.to_string())?;
+                    config.save()?;
+                    Opening::Existing
+                }
+                other => return Err(anyhow!("Unknown way to open the library: {other}")),
+            })
+        })();
+        let opening = match opening {
+            Ok(opening) => opening,
+            Err(error) => return respond::<()>(Err(error)),
+        };
+        let (error, missing) = describe(app::start(opening));
+        self.as_mut().set_startup_error(error);
+        self.as_mut().set_library_missing(missing);
+        respond(Ok(()))
     }
 
     fn settings(&self) -> QString {

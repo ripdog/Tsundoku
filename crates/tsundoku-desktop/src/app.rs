@@ -1,28 +1,67 @@
-//! The app's single [`App`], started before QML loads.
+//! The process-wide [`App`]. It starts before QML loads if the library is where it
+//! belongs; otherwise the window asks what to do and starts it from there.
 
-use std::sync::OnceLock;
+use crate::bridge;
+use std::sync::{Arc, OnceLock};
 use tsundoku_app::{App, AppSetup};
+use tsundoku_core::library_file::{LibraryError, MissingLibrary, Opening};
 use tsundoku_core::progress::Reporter;
-use tsundoku_core::queue::QueueEvent;
-use tsundoku_sync::engine::SyncListener;
 
-static APP: OnceLock<Result<App, String>> = OnceLock::new();
+static APP: OnceLock<App> = OnceLock::new();
+/// How the first attempt went, for the window to show.
+static FIRST: OnceLock<Started> = OnceLock::new();
 
-/// Starts the app. `on_queue` hears about every queue change, `on_sync`
-/// about sync and `on_dictionary` about the dictionary. A failure is kept and reported by [`get`], so the UI can show it.
-pub fn start(on_queue: Reporter<QueueEvent>, on_sync: SyncListener, on_dictionary: Reporter<()>) {
-    APP.get_or_init(|| {
-        AppSetup::desktop(on_queue, on_sync, on_dictionary)
-            .and_then(App::start)
-            .map_err(|error| format!("{error:#}"))
-    });
+/// How an attempt to start went.
+#[derive(Debug, Clone)]
+pub enum Started {
+    /// The app is running.
+    Running,
+    /// There is no library where it belongs.
+    Missing(MissingLibrary),
+    /// Something else went wrong.
+    Failed(String),
 }
 
-/// The running app, or why it could not start.
-pub fn get() -> Result<&'static App, String> {
-    match APP.get() {
-        Some(Ok(app)) => Ok(app),
-        Some(Err(error)) => Err(error.clone()),
-        None => Err("The app has not started yet".to_string()),
+/// Starts the app, opening the library as `opening` says. Does nothing once running.
+pub fn start(opening: Opening) -> Started {
+    if APP.get().is_some() {
+        return Started::Running;
     }
+    let started = AppSetup::desktop(
+        Reporter::new(bridge::notify_queue),
+        Arc::new(bridge::notify_sync),
+        Reporter::new(bridge::notify_dictionary),
+    )
+    .and_then(|setup| App::start(setup, opening));
+    match started {
+        Ok(app) => {
+            let _ = APP.set(app);
+            Started::Running
+        }
+        Err(error) => match error.downcast_ref::<LibraryError>() {
+            Some(LibraryError::Missing(missing)) => Started::Missing(missing.clone()),
+            _ => Started::Failed(format!("{error:#}")),
+        },
+    }
+}
+
+/// The first attempt, made before the window opens.
+pub fn start_first() {
+    FIRST.get_or_init(|| start(Opening::Existing));
+}
+
+/// How the first attempt went.
+pub fn first() -> Started {
+    FIRST
+        .get()
+        .cloned()
+        .unwrap_or_else(|| Started::Failed("The app has not started yet".to_string()))
+}
+
+/// The running app, or why there is none.
+pub fn get() -> Result<&'static App, String> {
+    APP.get().ok_or_else(|| match first() {
+        Started::Failed(error) => error,
+        _ => "No library is open".to_string(),
+    })
 }

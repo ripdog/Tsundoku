@@ -313,6 +313,31 @@ fn local_ops_after_a_remote_op_sort_after_it() {
 }
 
 #[test]
+fn an_existing_library_is_never_created_and_copies_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite3");
+    assert!(matches!(
+        Library::open_existing(&path),
+        Err(StoreError::NotFound(missing)) if missing == path
+    ));
+    assert!(!path.exists());
+
+    let device = {
+        let mut library = Library::open(&path).unwrap();
+        library.add_scout_coverage(&novel(), &[1]).unwrap();
+        let copy = dir.path().join("copy.sqlite3");
+        library.copy_to(&copy).unwrap();
+        library.device().clone()
+    };
+    for path in [path, dir.path().join("copy.sqlite3")] {
+        let library = Library::open_existing(&path).unwrap();
+        assert_eq!(library.device(), &device);
+        assert_eq!(library.last_local_seq(), 1);
+        assert!(library.scout_coverage(&novel()).unwrap().contains(&1));
+    }
+}
+
+#[test]
 fn reopening_keeps_device_and_continues_sequence() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested/library.sqlite3");

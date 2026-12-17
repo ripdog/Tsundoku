@@ -18,6 +18,10 @@ pub enum StoreError {
     #[error("Failed to create library directory: {0}")]
     Io(#[from] std::io::Error),
 
+    /// There is no library at this path.
+    #[error("There is no library at {}", .0.display())]
+    NotFound(std::path::PathBuf),
+
     /// A blob an op refers to is not in the store.
     #[error("Library is missing blob {0}")]
     MissingBlob(String),

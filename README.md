@@ -159,15 +159,27 @@ that off:
 ```toml
 [paths]
 output_directory = "~/Novels"
-library_path = "/path/to/library.sqlite3"  # default: see below
 write_text_files = true
 ```
 
-The library defaults to:
+The library is `library.sqlite3` in `output_directory`, beside the stories, so it goes
+wherever they go. (While `output_directory` is a relative path, such as the default `.`,
+it is in `~/.local/share/Tsundoku` instead, or wherever `paths.library_path` says.)
 
-- Linux: `~/.local/share/Tsundoku/library.sqlite3`
-- macOS: `~/Library/Application Support/Tsundoku/library.sqlite3`
-- Windows: `%APPDATA%\Tsundoku\library.sqlite3`
+Tsundoku never starts an empty library on its own, since a missing library may only
+mean that the stories' drive isn't connected. The desktop app then offers to search
+again, choose another stories folder, move the library this computer used before
+(versions up to 2.1 kept it in `~/.local/share/Tsundoku`), or start a new library. The
+command line says what is wrong and how to fix it:
+
+```bash
+tsundoku library          # where the library is
+tsundoku library move     # move the library this computer used before beside the stories
+tsundoku library new      # start an empty library there
+```
+
+A moved library leaves its old file behind as `library.sqlite3.moved`, to delete once
+you're happy. The job queue and dictionaries stay in `~/.local/share/Tsundoku`.
 
 #### Reading in the Desktop App
 

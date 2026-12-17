@@ -3851,6 +3851,7 @@ dependencies = [
  "tsundoku-core",
  "tsundoku-store",
  "tsundoku-sync",
+ "url",
  "zeroize",
 ]
 

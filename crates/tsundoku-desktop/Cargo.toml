@@ -21,6 +21,7 @@ cxx-qt-lib.workspace = true
 cxx-qt-lib-extras.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+url.workspace = true
 zeroize.workspace = true
 
 [build-dependencies]

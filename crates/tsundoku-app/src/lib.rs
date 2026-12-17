@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use tsundoku_core::config::{Config, PromptsConfig, TranslationMode};
 use tsundoku_core::import::{self, ImportEvent};
 use tsundoku_core::job::JobSpec;
+use tsundoku_core::library_file::{self, Opening};
 use tsundoku_core::progress::Reporter;
 use tsundoku_core::queue::{JobQueue, QueueEvent, QueueId, QueueSetup};
 use tsundoku_store::{Library, NovelKey, SharedLibrary, TranslationId};
@@ -132,23 +133,19 @@ fn optional(text: Option<&str>) -> Option<&str> {
 }
 
 impl App {
-    /// Opens the library, the job queue and sync.
-    pub fn start(setup: AppSetup) -> Result<Self> {
+    /// Opens the library as `opening` says, then the job queue and sync. Without a
+    /// library the error is a [`library_file::LibraryError::Missing`], which says why.
+    pub fn start(setup: AppSetup, opening: Opening) -> Result<Self> {
         let config = Config::load().context("Failed to load the configuration")?;
-        let library_path = config.library_path()?;
-        let library = Library::open(&library_path)
-            .with_context(|| format!("Failed to open the library at {}", library_path.display()))?;
-        let library = SharedLibrary::new(library);
+        let library = SharedLibrary::new(library_file::open(&config, opening)?);
+        let data_dir = Config::data_dir()?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .context("Failed to start the async runtime")?;
-        // The queue belongs to this device, so it lives beside the library.
-        let queue_path = library_path.with_file_name("queue.json");
-        let dictionary = AppDictionary::new(
-            library_path.with_file_name("dictionaries"),
-            setup.on_dictionary,
-        );
+        // The queue and dictionaries belong to this device, wherever the library is.
+        let queue_path = data_dir.join("queue.json");
+        let dictionary = AppDictionary::new(data_dir.join("dictionaries"), setup.on_dictionary);
         let (queue, sync) = {
             let _runtime = runtime.enter();
             let queue = JobQueue::open(QueueSetup::new(
@@ -418,7 +415,11 @@ impl App {
             .zip(config.library_path().ok())
             .is_some_and(|(old, new)| old != new);
         if library_moved {
-            notes.push("Restart Tsundoku to use the new library location.".to_string());
+            notes.push(
+                "Restart Tsundoku to use the library in the new folder. This library stays \
+                 where it is: to take it along, quit Tsundoku and move library.sqlite3 there."
+                    .to_string(),
+            );
         }
         self.sync.sync_now();
         Ok(notes)

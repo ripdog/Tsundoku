@@ -17,6 +17,7 @@ fn main() {
         "qml/AddJobDialog.qml",
         "qml/SettingsPage.qml",
         "qml/SyncPage.qml",
+        "qml/LibraryMissingPage.qml",
     ]);
     CxxQtBuilder::new_qml_module(module)
         .qt_module("Network")

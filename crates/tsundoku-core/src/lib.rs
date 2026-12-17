@@ -12,6 +12,7 @@ pub mod cookies;
 pub mod error;
 pub mod import;
 pub mod job;
+pub mod library_file;
 pub mod llm;
 pub mod name_mapping;
 pub mod name_scout;

@@ -6,7 +6,7 @@ use clap::Subcommand;
 use std::io::{BufRead, IsTerminal};
 use tsundoku_core::config::Config;
 use tsundoku_core::sync as core_sync;
-use tsundoku_store::{Library, SharedLibrary};
+use tsundoku_store::SharedLibrary;
 use tsundoku_sync::keys::SecretsLocation;
 use tsundoku_sync::setup;
 use tsundoku_sync::{JoinCode, JoinKind, Joining, SyncError, SyncReport, Vault};
@@ -72,10 +72,7 @@ async fn require_vault() -> Result<Vault> {
 
 fn open_library() -> Result<SharedLibrary> {
     let config = Config::load().context("Failed to load configuration")?;
-    let path = config.library_path()?;
-    let library = Library::open(&path)
-        .with_context(|| format!("Failed to open library: {}", path.display()))?;
-    Ok(SharedLibrary::new(library))
+    crate::open_library(&config)
 }
 
 fn describe(report: &SyncReport) -> String {

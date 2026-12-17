@@ -160,13 +160,17 @@ impl Tsundoku {
         };
         let keys =
             KeyStore::with_wrapper(config_dir.clone(), Arc::new(PlatformWrapper(key_wrapper)));
-        let app = App::start(AppSetup {
-            on_queue,
-            on_sync,
-            // The Android app doesn't show the dictionary yet.
-            on_dictionary: Reporter::new(|()| {}),
-            keys,
-        })?;
+        let app = App::start(
+            AppSetup {
+                on_queue,
+                on_sync,
+                // The Android app doesn't show the dictionary yet.
+                on_dictionary: Reporter::new(|()| {}),
+                keys,
+            },
+            // In the app's own storage, which is always there.
+            tsundoku_core::library_file::Opening::CreateIfMissing,
+        )?;
         Ok(Arc::new(Self {
             app,
             listener,

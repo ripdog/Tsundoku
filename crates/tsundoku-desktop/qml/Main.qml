@@ -54,8 +54,12 @@ Kirigami.ApplicationWindow {
         onTriggered: root.saveWindowSize()
     }
 
+    /// Whether a library is open. Until then, only the page about it is shown.
+    readonly property bool started: Backend.startupError === "" && Backend.libraryMissing === ""
+    onStartedChanged: if (started) showLibrary()
+
     /// The drawer section on show: library, jobs, sync or settings.
-    property string section: Backend.startupError === "" ? "library" : ""
+    property string section: started ? "library" : ""
 
     /// Parses a backend response; shows its error and returns null on failure.
     function unwrap(json) {
@@ -207,6 +211,8 @@ Kirigami.ApplicationWindow {
             }
         }
         showHeaderWhenCollapsed: true
+        // Nothing to show until a library is open.
+        enabled: root.started
         actions: [
             Kirigami.Action {
                 text: "Library"
@@ -239,7 +245,8 @@ Kirigami.ApplicationWindow {
         ]
     }
 
-    pageStack.initialPage: Backend.startupError === "" ? libraryPage : errorPage
+    pageStack.initialPage: started ? libraryPage
+        : Backend.libraryMissing !== "" ? libraryMissingPage : errorPage
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     // The reader has its own button for the page beside it: Kirigami's arrows would
     // look the same as the ones that change chapter.
@@ -266,6 +273,7 @@ Kirigami.ApplicationWindow {
     }
 
     Component { id: libraryPage; LibraryPage {} }
+    Component { id: libraryMissingPage; LibraryMissingPage {} }
     Component { id: novelPage; NovelPage {} }
     Component { id: readerPage; ReaderPage {} }
     Component { id: jobsPage; JobsPage {} }
@@ -278,7 +286,8 @@ Kirigami.ApplicationWindow {
     }
 
     // Development aid: TSUNDOKU_SNAPSHOT=<file> saves an image of the window
-    // and quits; TSUNDOKU_SNAPSHOT_PAGE picks what to show first.
+    // and quits; TSUNDOKU_SNAPSHOT_PAGE picks what to show first, or without a
+    // library, which button of the missing-library page to press.
     Timer {
         id: snapshotTimer
         interval: 1500
@@ -321,6 +330,12 @@ Kirigami.ApplicationWindow {
         if (Backend.snapshotPath === "")
             return
         const page = Backend.snapshotPage
+        // Answers the missing-library page: search, move or new.
+        if (!started && ["search", "move", "new"].includes(page)) {
+            unwrap(Backend.openLibrary(page, ""))
+            snapshotTimer.start()
+            return
+        }
         const novels = page === "" ? [] : (unwrap(Backend.novels("added")) || [])
         if (page === "jobs") {
             showJobs()

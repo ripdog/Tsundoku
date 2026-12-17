@@ -5,7 +5,6 @@ mod bridge;
 
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
 use cxx_qt_lib_extras::QApplication;
-use tsundoku_core::progress::Reporter;
 
 fn main() {
     let mut app = QApplication::new();
@@ -19,12 +18,8 @@ fn main() {
     // Matches the installed .desktop file, so the desktop shows its name and icon.
     QGuiApplication::set_desktop_file_name(&QString::from("nz.tsundoku.Tsundoku"));
 
-    // A failure here is shown by the UI rather than ending the app.
-    app::start(
-        Reporter::new(bridge::notify_queue),
-        std::sync::Arc::new(bridge::notify_sync),
-        Reporter::new(bridge::notify_dictionary),
-    );
+    // A failure, or a library that isn't there, is shown by the UI rather than ending the app.
+    app::start_first();
 
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {

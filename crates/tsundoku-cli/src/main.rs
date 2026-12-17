@@ -5,7 +5,7 @@ mod console;
 mod render;
 mod sync_cli;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use clap_complete::{Shell, generate};
 use console::Console;
@@ -15,9 +15,10 @@ use std::path::PathBuf;
 use tsundoku_core::config::{Config, TranslationMode};
 use tsundoku_core::import::{self, ImportEvent, SkipReason};
 use tsundoku_core::job::{self, JobSpec, ScoutOptions};
+use tsundoku_core::library_file::{self, LibraryError, Opening};
 use tsundoku_core::progress::Reporter;
 use tsundoku_core::scrapers::ScraperRegistry;
-use tsundoku_store::{Library, SharedLibrary};
+use tsundoku_store::SharedLibrary;
 
 /// Japanese and Korean web novel downloader and translator.
 #[derive(Parser, Debug)]
@@ -115,10 +116,28 @@ enum Command {
         #[command(subcommand)]
         command: Option<sync_cli::SyncCommand>,
     },
+    /// Show where the library is, or start or move it.
+    ///
+    /// The library lives in the output directory, beside the stories.
+    Library {
+        #[command(subcommand)]
+        command: Option<LibraryCommand>,
+    },
     /// Prepare, claim, submit, and inspect externally translated work as JSON.
     Agent {
         #[command(subcommand)]
         command: agent_cli::AgentCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum LibraryCommand {
+    /// Start an empty library where the library belongs.
+    New,
+    /// Move a library there: the one this device used before, or the one at FROM.
+    Move {
+        /// The library to move.
+        from: Option<PathBuf>,
     },
 }
 
@@ -135,6 +154,7 @@ async fn main() -> Result<()> {
         Some(Command::Agent { command }) => return agent_cli::run(command).await,
         Some(Command::Import { output_dir }) => return run_import(output_dir).await,
         Some(Command::Sync { command }) => return sync_cli::run(command).await,
+        Some(Command::Library { command }) => return run_library(command),
         None => {}
     }
 
@@ -230,12 +250,65 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// Opens the library database named by the config.
-fn open_library(config: &Config) -> Result<SharedLibrary> {
+/// Opens the library the config names. A missing library is an error that says
+/// what to do about it, never a new empty library.
+pub(crate) fn open_library(config: &Config) -> Result<SharedLibrary> {
+    match library_file::open(config, Opening::Existing) {
+        Ok(library) => Ok(SharedLibrary::new(library)),
+        Err(LibraryError::Missing(missing)) => {
+            let mut message = format!("{missing}\n");
+            if let Some(earlier) = missing.earlier.as_ref().filter(|_| missing.folder_found) {
+                message.push_str(&format!(
+                    "To move the library at {} there, run: tsundoku library move\n",
+                    earlier.display()
+                ));
+            }
+            message.push_str(
+                "To start an empty library there, run: tsundoku library new\n\
+                 To use another folder, set paths.output_directory in the config file.",
+            );
+            Err(anyhow!(message))
+        }
+        Err(error) => Err(error).context("Failed to open the library"),
+    }
+}
+
+/// `tsundoku library`: where the library is, or start or move it.
+fn run_library(command: Option<LibraryCommand>) -> Result<()> {
+    let console = Console::new();
+    let config = Config::load().context("Failed to load configuration")?;
     let path = config.library_path()?;
-    let library = Library::open(&path)
-        .with_context(|| format!("Failed to open library: {}", path.display()))?;
-    Ok(SharedLibrary::new(library))
+    let opening = match command {
+        None => {
+            open_library(&config)?;
+            console.info(&format!("Library: {}", path.display()));
+            return Ok(());
+        }
+        Some(LibraryCommand::New) => {
+            if path.exists() {
+                return Err(anyhow!("There is already a library at {}", path.display()));
+            }
+            Opening::New
+        }
+        Some(LibraryCommand::Move { from }) => {
+            let from = match from {
+                Some(from) => from,
+                None => match library_file::open(&config, Opening::Existing) {
+                    Err(LibraryError::Missing(missing)) => missing
+                        .earlier
+                        .context("No other library was found; name the one to move")?,
+                    Ok(_) => {
+                        return Err(anyhow!("There is already a library at {}", path.display()));
+                    }
+                    Err(error) => return Err(error).context("Failed to open the library"),
+                },
+            };
+            Opening::MoveFrom(from)
+        }
+    };
+    library_file::open(&config, opening).context("Failed to set up the library")?;
+    console.success(&format!("Library: {}", path.display()));
+    Ok(())
 }
 
 /// Imports story folders from before the library existed.
