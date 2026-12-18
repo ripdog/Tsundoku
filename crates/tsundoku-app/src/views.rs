@@ -126,6 +126,102 @@ pub fn novels(library: &Library, sort: LibrarySort) -> Result<Vec<NovelView>> {
     Ok(novels)
 }
 
+/// How many novels the home page offers to continue.
+pub const RECENT_NOVELS: usize = 5;
+
+/// A novel on the home page, to go on reading.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecentNovel {
+    /// The novel.
+    #[serde(flatten)]
+    pub novel: NovelView,
+    /// The title of the chapter reading resumes at: the translated one if there is
+    /// one, otherwise the original.
+    pub chapter_title: Option<String>,
+    /// Translated chapters after that one.
+    pub translated_ahead: usize,
+}
+
+/// How many jobs are in each kind of state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct JobCounts {
+    /// Running or paused.
+    pub running: usize,
+    /// Waiting for their turn, or held.
+    pub waiting: usize,
+    /// Stopped until names are reviewed.
+    pub needs_review: usize,
+    /// Stopped with an error and still in the queue.
+    pub failed: usize,
+}
+
+impl JobCounts {
+    /// Counts the queue's entries by state.
+    pub fn of(entries: &[QueueEntry]) -> Self {
+        let mut counts = Self::default();
+        for entry in entries {
+            match entry.state {
+                EntryState::Running | EntryState::Paused => counts.running += 1,
+                EntryState::Waiting | EntryState::Held => counts.waiting += 1,
+                EntryState::NeedsReview => counts.needs_review += 1,
+                EntryState::Failed => counts.failed += 1,
+                // Done or cancelled.
+                _ => {}
+            }
+        }
+        counts
+    }
+}
+
+/// What the home page shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HomeView {
+    /// The novels read most recently, newest first, at most [`RECENT_NOVELS`].
+    /// Only novels that have been read and still have a chapter to open.
+    pub recent: Vec<RecentNovel>,
+    /// Novels in the library.
+    pub novels: usize,
+    /// The job queue, by state.
+    pub jobs: JobCounts,
+}
+
+/// The home page: novels to go on reading, and the state of the library and queue.
+pub fn home(library: &Library, entries: &[QueueEntry]) -> Result<HomeView> {
+    let all = novels(library, LibrarySort::Read)?;
+    let novel_count = all.len();
+    let recent = all
+        .into_iter()
+        .filter(|novel| novel.read_ms.is_some())
+        .filter_map(|novel| Some((novel.resume_chapter?, novel)))
+        .take(RECENT_NOVELS)
+        .map(|(number, novel)| {
+            let key = parse_key(&novel.key)?;
+            let chapters = library.chapters(&key)?;
+            let translated = library.current_titles(&key)?;
+            let chapter_title = translated.get(&number).cloned().or_else(|| {
+                chapters
+                    .iter()
+                    .find(|chapter| chapter.number == number)
+                    .map(|chapter| chapter.title.clone())
+            });
+            let translated_ahead = chapters
+                .iter()
+                .filter(|chapter| chapter.number > number && chapter.translations > 0)
+                .count();
+            Ok(RecentNovel {
+                novel,
+                chapter_title: chapter_title.filter(|title| !title.trim().is_empty()),
+                translated_ahead,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(HomeView {
+        recent,
+        novels: novel_count,
+        jobs: JobCounts::of(entries),
+    })
+}
+
 /// What a job is doing about a chapter.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChapterActivity {
@@ -936,6 +1032,77 @@ mod tests {
         assert_eq!(order(&library, LibrarySort::Read), ["a", "b"]);
         assert_eq!(LibrarySort::parse("added"), LibrarySort::Added);
         assert_eq!(LibrarySort::parse("nonsense"), LibrarySort::Translated);
+    }
+
+    #[test]
+    fn home_offers_the_novels_read_last() {
+        let (mut library, _, _) = library();
+        // Never read: not offered.
+        assert!(home(&library, &[]).unwrap().recent.is_empty());
+
+        let at = |number| ReadingPosition {
+            number,
+            paragraph: 0,
+            fraction: 0.0,
+        };
+        library.set_reading_position(&key(), at(1)).unwrap();
+        let view = home(&library, &[]).unwrap();
+        assert_eq!(view.novels, 1);
+        assert_eq!(view.recent.len(), 1);
+        let recent = &view.recent[0];
+        assert_eq!(recent.novel.resume_chapter, Some(1));
+        // The translated title, and chapter 2 is not translated.
+        assert_eq!(recent.chapter_title.as_deref(), Some("One (chunked)"));
+        assert_eq!(recent.translated_ahead, 0);
+
+        // At chapter 2, which has only its original title.
+        library.set_reading_position(&key(), at(2)).unwrap();
+        let view = home(&library, &[]).unwrap();
+        assert_eq!(view.recent[0].chapter_title.as_deref(), Some("第二話"));
+
+        // Newest first, and no more than five.
+        for id in 0..RECENT_NOVELS {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let other = NovelKey::new("kakuyomu", id.to_string());
+            library
+                .set_novel_info(&other, Some("題"), None, None, None)
+                .unwrap();
+            library
+                .add_source_chapter(&other, 1, "一", None, "本文")
+                .unwrap();
+            library.set_reading_position(&other, at(1)).unwrap();
+        }
+        let view = home(&library, &[]).unwrap();
+        assert_eq!(view.novels, RECENT_NOVELS + 1);
+        let shown: Vec<_> = view
+            .recent
+            .iter()
+            .map(|recent| recent.novel.source_id.as_str())
+            .collect();
+        assert_eq!(shown, ["4", "3", "2", "1", "0"]);
+    }
+
+    #[test]
+    fn home_counts_jobs_by_state() {
+        let job = |state| entry(JobSpec::new("https://x/"), state);
+        let entries = [
+            job(EntryState::Running),
+            job(EntryState::Paused),
+            job(EntryState::Waiting),
+            job(EntryState::NeedsReview),
+            job(EntryState::Failed),
+            job(EntryState::Done),
+            job(EntryState::Cancelled),
+        ];
+        assert_eq!(
+            JobCounts::of(&entries),
+            JobCounts {
+                running: 2,
+                waiting: 1,
+                needs_review: 1,
+                failed: 1,
+            }
+        );
     }
 
     #[test]

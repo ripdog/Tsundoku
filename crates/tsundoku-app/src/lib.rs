@@ -212,6 +212,12 @@ impl App {
         self.library(|library| views::novels(library, sort))
     }
 
+    /// The home page: novels read most recently, and the queue's state.
+    pub fn home(&self) -> Result<views::HomeView> {
+        let entries = self.queue.entries();
+        self.library(|library| views::home(library, &entries))
+    }
+
     /// A novel and its chapters.
     pub fn novel(&self, key: &str) -> Result<views::NovelDetail> {
         let key = views::parse_key(key)?;
