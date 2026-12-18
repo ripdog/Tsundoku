@@ -3,6 +3,7 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 fn main() {
     let module = QmlModule::new("nz.tsundoku.app").qml_files([
         "qml/Main.qml",
+        "qml/HomePage.qml",
         "qml/LibraryPage.qml",
         "qml/NovelPage.qml",
         "qml/ReaderPage.qml",

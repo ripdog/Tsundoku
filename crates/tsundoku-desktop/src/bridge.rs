@@ -78,6 +78,10 @@ pub mod qobject {
         #[qinvokable]
         fn novels(self: &Backend, sort: &QString) -> QString;
 
+        /// The home page: the novels read most recently and the job queue's state.
+        #[qinvokable]
+        fn home(self: &Backend) -> QString;
+
         /// A novel and its chapters.
         #[qinvokable]
         fn novel(self: &Backend, key: &QString) -> QString;
@@ -439,6 +443,10 @@ impl qobject::Backend {
     fn novels(&self, sort: &QString) -> QString {
         let sort = views::LibrarySort::parse(&sort.to_string());
         respond(running().and_then(|app| app.novels(sort)))
+    }
+
+    fn home(&self) -> QString {
+        respond(running().and_then(|app| app.home()))
     }
 
     fn novel(&self, novel: &QString) -> QString {

@@ -56,21 +56,13 @@ Kirigami.ScrollablePage {
             novels = value
     }
 
-    /// "today 14:05", or a date.
-    function when(ms) {
-        const date = new Date(ms)
-        return new Date().toDateString() === date.toDateString()
-            ? "today " + date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-            : date.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
-    }
-
     function describe(novel) {
         let parts = [novel.translated + " of " + novel.chapters + " chapters translated"]
         if (novel.position)
             parts.push("reading chapter " + novel.position.number)
         const sort = currentSort
         if (sort.field && novel[sort.field])
-            parts.push(sort.verb + " " + when(novel[sort.field]))
+            parts.push(sort.verb + " " + applicationWindow().when(novel[sort.field]))
         return parts.join(" · ")
     }
 

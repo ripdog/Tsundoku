@@ -16,7 +16,8 @@ A Japanese and Korean web novel downloader and translator supporting Syosetu, Ka
 - Incremental progress saving and resume capability
 - Streaming translation and name scouting with real-time progress: what the model is doing,
   characters received and how fast, and a count of problems met (network errors, refusals and so on)
-- Desktop app (Linux, Qt/Kirigami): a library sorted by last translated, date added, last
+- Desktop app (Linux, Qt/Kirigami): a home page with the five novels read last, one
+  click from where you left off; a library sorted by last translated, date added, last
   read or title; a reader that flips between the translation and the original at the same
   place, with scrolling keys and middle-click autoscroll; a job queue with in-app name review; and settings
 - Offline Japanese dictionary in the desktop reader: point at a word in original text to see
@@ -183,8 +184,10 @@ you're happy. The job queue and dictionaries stay in `~/.local/share/Tsundoku`.
 
 #### Reading in the Desktop App
 
-Continue Reading (Ctrl+R in the library) opens the chapter you were in, with the story's
-chapter list beside it. For more room, hide the chapter list with the button by the
+The app opens on Home, which lists the five novels you read last: click one to go on
+where you left off. It also has Add Novel, the library and how the job queue is doing.
+Continue Reading (Ctrl+R on Home or in the library) opens the chapter you were in, with
+the story's chapter list beside it. For more room, hide the chapter list with the button by the
 reader's title or F9, and shrink the navigation sidebar to icons with Close Sidebar or
 Shift+F9. The app remembers both, and the size of its window.
 
@@ -626,7 +629,7 @@ cargo run -p tsundoku-desktop
 
 `TSUNDOKU_SNAPSHOT=page.png` makes the desktop app save an image of its window and quit
 (with `QT_QPA_PLATFORM=offscreen` it needs no display). `TSUNDOKU_SNAPSHOT_PAGE` picks
-what to show: `novel`, `reader`, `original`, `names`, `jobs`, `working` (a job partway
+what to show: `library`, `novel`, `reader`, `original`, `names`, `jobs`, `working` (a job partway
 through a chapter), `review`, `add`, `settings`, `prompts` (settings, scrolled to them),
 `sync`, or the menus `library-menu` and `chapter-menu`. Qt sends its messages (QML errors
 included) to the journal unless `QT_FORCE_STDERR_LOGGING=1` is set.

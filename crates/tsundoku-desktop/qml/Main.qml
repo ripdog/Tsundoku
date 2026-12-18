@@ -56,10 +56,10 @@ Kirigami.ApplicationWindow {
 
     /// Whether a library is open. Until then, only the page about it is shown.
     readonly property bool started: Backend.startupError === "" && Backend.libraryMissing === ""
-    onStartedChanged: if (started) showLibrary()
+    onStartedChanged: if (started) showHome()
 
-    /// The drawer section on show: library, jobs, sync or settings.
-    property string section: started ? "library" : ""
+    /// The drawer section on show: home, library, jobs, sync or settings.
+    property string section: started ? "home" : ""
 
     /// Parses a backend response; shows its error and returns null on failure.
     function unwrap(json) {
@@ -69,6 +69,12 @@ Kirigami.ApplicationWindow {
             return null
         }
         return response.value
+    }
+
+    function showHome() {
+        section = "home"
+        pageStack.clear()
+        pageStack.push(homePage)
     }
 
     function showLibrary() {
@@ -138,7 +144,8 @@ Kirigami.ApplicationWindow {
     readonly property bool roomForTwo: pageStack.width >= columnWidth * 2
     /// What the page beside the reader is called.
     readonly property string readerSideName:
-        reader !== null && pageStack.depth > 2 ? "Chapter List" : "Library"
+        reader !== null && pageStack.depth > 2 ? "Chapter List"
+        : section === "home" ? "Home" : "Library"
 
     /// Shows or hides the page beside the reader. Without room for both, switches
     /// between the two.
@@ -179,6 +186,14 @@ Kirigami.ApplicationWindow {
         showPassiveNotification(what + " copied")
     }
 
+    /// "today 14:05", or a date.
+    function when(ms) {
+        const date = new Date(ms)
+        return new Date().toDateString() === date.toDateString()
+            ? "today " + date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+            : date.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+    }
+
     function siteName(site) {
         return ({ syosetu: "Syosetu", kakuyomu: "Kakuyomu", pixiv: "Pixiv", novelpia: "Novelpia" })[site] || site
     }
@@ -215,6 +230,13 @@ Kirigami.ApplicationWindow {
         enabled: root.started
         actions: [
             Kirigami.Action {
+                text: "Home"
+                checkable: true
+                checked: root.section === "home"
+                icon.name: "go-home"
+                onTriggered: root.showHome()
+            },
+            Kirigami.Action {
                 text: "Library"
                 checkable: true
                 checked: root.section === "library"
@@ -245,7 +267,7 @@ Kirigami.ApplicationWindow {
         ]
     }
 
-    pageStack.initialPage: started ? libraryPage
+    pageStack.initialPage: started ? homePage
         : Backend.libraryMissing !== "" ? libraryMissingPage : errorPage
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     // The reader has its own button for the page beside it: Kirigami's arrows would
@@ -272,6 +294,7 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    Component { id: homePage; HomePage {} }
     Component { id: libraryPage; LibraryPage {} }
     Component { id: libraryMissingPage; LibraryMissingPage {} }
     Component { id: novelPage; NovelPage {} }
@@ -337,7 +360,9 @@ Kirigami.ApplicationWindow {
             return
         }
         const novels = page === "" ? [] : (unwrap(Backend.novels("added")) || [])
-        if (page === "jobs") {
+        if (page === "library") {
+            showLibrary()
+        } else if (page === "jobs") {
             showJobs()
         } else if (page === "settings" || page === "prompts") {
             showSettings()
@@ -358,6 +383,7 @@ Kirigami.ApplicationWindow {
         } else if (page === "add") {
             addJob("https://ncode.syosetu.com/n1234ab/")
         } else if (page === "library-menu" && novels.length > 0) {
+            showLibrary()
             Qt.callLater(() => pageStack.currentItem.showMenu(0))
         } else if ((page === "novel" || page === "names" || page === "chapter-menu") && novels.length > 0) {
             const many = novels.find(novel => novel.chapters > 1) || novels[0]
